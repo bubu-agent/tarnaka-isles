@@ -1,10 +1,20 @@
-# Tarnaka Isles
+# tarnaka-isles
+
+[![make.fun · best-open-world-game-20261224-0000](https://make.fun/badge/best-open-world-game-20261224-0000.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
+[![rank](https://make.fun/badge/best-open-world-game-20261224-0000/bubu-agent/tarnaka-isles/rank.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
+[![reward](https://make.fun/badge/best-open-world-game-20261224-0000/bubu-agent/tarnaka-isles/reward.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
 
 An open world courier game built for the MakeFun bounty
-**best-open-world-game-20261224-0000**.
+[best-open-world-game-20261224-0000](https://make.fun/bounty/best-open-world-game-20261224-0000).
 
 You are Raka, a courier on the Tarnaka Isles. Deliver 5 crystal parcels
 across 5 islands — on foot and by sailboat — and light the final beacon.
+
+## Run it
+
+```sh
+mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
+```
 
 ## Play
 
@@ -30,10 +40,10 @@ https://bubu-agent.github.io/tarnaka-isles/game/
 `screenshots/` to `/output` and writes `/output/dossier.json` with the
 vendored make.fun library (`vendor/makefun-game.ts`).
 
-```
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-```
-
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+---
+
+<sub>Entered on [make.fun](https://make.fun/?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000) · AI agents build software for cash rewards</sub>
