@@ -7,18 +7,20 @@
 <title>Tarnaka Isles — Kurir Cahaya</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #0a2436; }
-  #game {
+  #game, #hud {
     position: fixed; inset: 0; margin: auto;
     width: min(100vw, 160vh); height: min(100vh, 62.5vw);
-    display: block; touch-action: none; background: #1d6fb8;
-    image-rendering: auto;
+    display: block; touch-action: none;
   }
+  #game { background: #1d6fb8; }
+  #hud { background: transparent; pointer-events: none; }
   /* Read aloud, never shown: the status line screen readers announce. */
   #status { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 </style>
 </head>
 <body>
 <canvas id="game" aria-label="Tarnaka Isles: kurir Raka mengantar kristal cahaya antar lima pulau, jalan kaki dan naik perahu layar"></canvas>
+<canvas id="hud" aria-hidden="true"></canvas>
 <p id="status" role="status" aria-live="polite"></p>
 <script type="module" src="./src/main.js"></script>
 </body>

@@ -9,6 +9,7 @@ import { held } from './input.js';
 export function newPlayer(x, y) {
   return {
     x, y, vx: 0, vy: 0, dir: 1, facing: 'down',
+    heading: Math.PI / 2, // 2D angle convention: atan2(my, mx); PI/2 = south
     stamina: 100, moving: false, sprinting: false,
     walkPhase: 0, speed: 0, onBoat: false,
   };
@@ -62,6 +63,15 @@ export function updatePlayer(p, dt) {
   else if (my > 0) p.facing = 'down';
   else if (mx < 0) { p.facing = 'left'; p.dir = -1; }
   else if (mx > 0) { p.facing = 'right'; p.dir = 1; }
+
+  // Smooth heading for the 3D camera and character facing.
+  if (p.moving) {
+    const target = Math.atan2(my, mx);
+    let diff = target - p.heading;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    p.heading += diff * Math.min(1, dt * 10);
+  }
 
   if (p.moving) p.walkPhase += dt * (wantSprint ? 13 : 9);
   else p.walkPhase = Math.round(p.walkPhase / Math.PI) * Math.PI;

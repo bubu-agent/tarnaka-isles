@@ -6,14 +6,17 @@
 import { newQuestState } from './quest.js';
 
 const PRESETS = {
-  // Cover: sunset on Pulau Lentera — Raka below the lighthouse, the
-  // sailboat in the bay, the route diamond on the tower, HUD on.
+  // Cover: sunset on Pulau Lentera — Raka below the lighthouse, the route
+  // diamond on the tower, the sailboat in the bay beyond, HUD on. Camera
+  // pinned low and close for the framing.
   cover: (s) => {
     s.dayT = 0.5;
-    s.player.x = 1330; s.player.y = 860;
+    s.player.x = 1240; s.player.y = 830;
     s.player.facing = 'up';
-    s.boat.x = 1720; s.boat.y = 1180; s.boat.angle = -0.6;
+    s.player.heading = -Math.PI / 2;
+    s.boat.x = 1350; s.boat.y = 250; s.boat.angle = -0.6;
     s.quests = newQuestState();
+    s.camOverride = { pos: [1380, 130, 1100], look: [1070, 60, 650] };
   },
   // Full map overlay, midday, mid-journey (2 deliveries done).
   map: (s) => {
@@ -29,8 +32,9 @@ const PRESETS = {
   boat: (s) => {
     s.dayT = 0.1;
     s.player.onBoat = true;
-    s.boat.x = 2080; s.boat.y = 2100; s.boat.angle = -1.2; s.boat.speed = 330;
+    s.boat.x = 2010; s.boat.y = 2180; s.boat.angle = -1.2; s.boat.speed = 220;
     s.player.x = s.boat.x; s.player.y = s.boat.y;
+    s.player.heading = -1.2;
     s.quests = newQuestState();
     s.quests.index = 1; s.quests.done = 1; s.quests.phase = 'deliver';
     s.quests.carrying = 'Surat Angin';
@@ -39,7 +43,8 @@ const PRESETS = {
   quest: (s) => {
     s.dayT = 0.32;
     s.player.x = 2400; s.player.y = 2950;
-    s.player.facing = 'up';
+    s.player.facing = 'down';
+    s.player.heading = Math.PI / 2;
     s.boat.x = 3200; s.boat.y = 3200; s.boat.angle = 2.2;
     s.quests = newQuestState();
     s.quests.index = 2; s.quests.done = 2; s.quests.phase = 'deliver';
