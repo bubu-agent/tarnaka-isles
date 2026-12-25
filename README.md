@@ -4,11 +4,14 @@
 [![rank](https://make.fun/badge/best-open-world-game-20261224-0000/bubu-agent/tarnaka-isles/rank.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
 [![reward](https://make.fun/badge/best-open-world-game-20261224-0000/bubu-agent/tarnaka-isles/reward.svg)](https://make.fun/bounty/best-open-world-game-20261224-0000?utm_source=github&utm_medium=readme&utm_campaign=best-open-world-game-20261224-0000)
 
-An open world courier game built for the MakeFun bounty
+**Jaksel Nights** — an open world game set in Jakarta Selatan, built for
+the MakeFun bounty
 [best-open-world-game-20261224-0000](https://make.fun/bounty/best-open-world-game-20261224-0000).
 
-You are Raka, a courier on the Tarnaka Isles. Deliver 5 crystal parcels
-across 5 islands — on foot and by sailboat — and light the final beacon.
+You are Dika. Walk the streets of Blok M and Melawai, drive the blue
+Avanza between districts, and photograph 5 landmarks — Blok M Square,
+Terminal Blok M, Warung Bakso Solo, Warung Sate Ayam, Stadion Senayan —
+to complete the album *Sore di Melawai* (Rp225.000 in photo fees).
 
 ## Run it
 
@@ -24,15 +27,26 @@ https://bubu-agent.github.io/tarnaka-isles/game/
 
 - **WASD** — walk
 - **Shift** — sprint (uses stamina)
-- **M** — map overlay with routes and quest list
-- **E** — pick up / deliver / board the boat
+- **F** — enter / exit a car
+- **E** — punch
+- **M** — map overlay with routes and photo list
+- **L** — fullscreen
+- **P** — mute
 
 ## The world
 
-- 5 islands connected by docks and the sailboat *Layang*
-- Day–night cycle, procedural WebAudio sounds, particles
-- Minimap, quest tracker, speed / stamina / clock HUD
-- Vanilla JavaScript, zero dependencies, zero network requests
+- Jakarta Selatan: Blok M Square (red-white checkered tower), Terminal
+  Blok M, Senayan, Kemang, Tebet, Kebayoran Baru — avenues, streets,
+  zebra crossings, traffic cars + motorbikes, shops (Phone Store,
+  Vintage, Roti & Kopi PASTRY, Apotek)
+- Dika: black jacket, dark pants, brown crossbody bag. Punch an NPC (E)
+  and a uniformed police officer comes to arrest you — hands up,
+  "Diam! Tangan ke belakang!", then he lets you go. No wanted stars.
+- Day–night cycle (morning → Sore di Melawai → night, lamps on),
+  procedural WebAudio sounds (city hum, horns, shutter)
+- Round minimap bottom-right, location label, photo tracker, Rp balance
+  + game clock (19.38 WIB) top-right, speed / stamina HUD
+- Vanilla JavaScript + three.js (vendored), zero network requests
 
 ## Hand-in
 

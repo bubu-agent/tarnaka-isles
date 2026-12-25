@@ -1,11 +1,12 @@
-// Tarnaka Isles — all sound is synthesized live with WebAudio.
-// No audio files ship in the game: waves are filtered noise, the pad is a
-// slow chord of detuned sines, gulls and chimes are tiny oscillator phrases.
-// Nothing starts until the player's first key or click (browser policy).
+// Jaksel Nights — all sound is synthesized live with WebAudio.
+// No audio files ship in the game: the city hum is filtered noise, the pad
+// is a slow chord of detuned sines, horns, punches and the camera shutter
+// are tiny oscillator phrases. Nothing starts until the player's first key
+// or click (browser policy).
 let ctx = null;
 let master = null;
 let padNodes = null;
-let waveGain = null;
+let humGain = null;
 let started = false;
 
 function ensure() {
@@ -40,7 +41,7 @@ function startAmbience() {
     o.start(); lfo.start();
     return o;
   });
-  // Ocean: looped noise through a low-pass that breathes with the swell.
+  // City hum: looped noise through a band-pass, breathing like traffic.
   const len = ctx.sampleRate * 2;
   const buf = ctx.createBuffer(1, len, ctx.sampleRate);
   const data = buf.getChannelData(0);
@@ -48,15 +49,15 @@ function startAmbience() {
   const src = ctx.createBufferSource();
   src.buffer = buf; src.loop = true;
   const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass'; filter.frequency.value = 420; filter.Q.value = 0.6;
-  waveGain = ctx.createGain();
-  waveGain.gain.value = 0.05;
+  filter.type = 'bandpass'; filter.frequency.value = 300; filter.Q.value = 0.5;
+  humGain = ctx.createGain();
+  humGain.gain.value = 0.035;
   const swell = ctx.createOscillator();
-  swell.frequency.value = 0.09;
+  swell.frequency.value = 0.07;
   const sg = ctx.createGain();
-  sg.gain.value = 0.025;
-  swell.connect(sg); sg.connect(waveGain.gain);
-  src.connect(filter); filter.connect(waveGain); waveGain.connect(master);
+  sg.gain.value = 0.018;
+  swell.connect(sg); sg.connect(humGain.gain);
+  src.connect(filter); filter.connect(humGain); humGain.connect(master);
   src.start(); swell.start();
 }
 
@@ -96,49 +97,60 @@ export function playDeliver() {
   blip(1046.5, 0.5, 'sine', 0.12, 0.3);
 }
 
-export function playBoard() {
-  blip(220, 0.18, 'sine', 0.12);
-  blip(330, 0.22, 'sine', 0.1, 0.08);
+/** Car door: two low thuds. */
+export function playDoor() {
+  blip(140, 0.12, 'sine', 0.2);
+  blip(110, 0.16, 'sine', 0.18, 0.09);
 }
 
-export function playSplash() {
+/** Punch: a low thud plus a short noise burst. */
+export function playPunch() {
+  blip(95, 0.14, 'sine', 0.28);
   if (!ctx || !started) return;
   const t = ctx.currentTime;
-  const len = Math.floor(ctx.sampleRate * 0.35);
+  const len = Math.floor(ctx.sampleRate * 0.08);
   const buf = ctx.createBuffer(1, len, ctx.sampleRate);
   const d = buf.getChannelData(0);
   for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
   const src = ctx.createBufferSource();
   src.buffer = buf;
   const f = ctx.createBiquadFilter();
-  f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 0.8;
+  f.type = 'lowpass'; f.frequency.value = 700;
   const g = ctx.createGain();
-  g.gain.value = 0.14;
+  g.gain.value = 0.22;
   src.connect(f); f.connect(g); g.connect(master);
   src.start(t);
+}
+
+/** Camera shutter: a bright click. */
+export function playShutter() {
+  blip(1900, 0.05, 'square', 0.1);
+  blip(2400, 0.06, 'square', 0.08, 0.06);
+  [1046.5, 1318.5].forEach((f, i) => blip(f, 0.25, 'sine', 0.12, 0.12 + i * 0.08));
 }
 
 export function playBeacon() {
   [261.63, 329.63, 392.0, 523.25, 659.25, 783.99].forEach((f, i) => blip(f, 0.6, 'sine', 0.14, i * 0.11));
 }
 
-/** Occasional distant gull cry, called from the main loop. */
-export function maybeGull(dt, sailing) {
+/** Occasional distant car horn, called from the main loop. */
+export function maybeHorn(dt, driving) {
   if (!ctx || !started) return;
-  maybeGull.acc = (maybeGull.acc || 0) + dt;
-  const every = sailing ? 5 : 11;
-  if (maybeGull.acc < every) return;
-  maybeGull.acc = 0;
-  if (Math.random() > 0.55) return;
+  maybeHorn.acc = (maybeHorn.acc || 0) + dt;
+  const every = driving ? 6 : 13;
+  if (maybeHorn.acc < every) return;
+  maybeHorn.acc = 0;
+  if (Math.random() > 0.5) return;
   const t = ctx.currentTime;
-  const o = ctx.createOscillator();
-  o.type = 'sawtooth';
-  o.frequency.setValueAtTime(1180, t);
-  o.frequency.exponentialRampToValueAtTime(820, t + 0.28);
-  const g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.linearRampToValueAtTime(0.03, t + 0.05);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
-  o.connect(g); g.connect(master);
-  o.start(t); o.stop(t + 0.35);
+  for (const [f, when] of [[370, 0], [466, 0], [370, 0.18], [466, 0.18]]) {
+    const o = ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.value = f;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t + when);
+    g.gain.linearRampToValueAtTime(0.025, t + when + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + when + 0.16);
+    o.connect(g); g.connect(master);
+    o.start(t + when); o.stop(t + when + 0.2);
+  }
 }

@@ -9,7 +9,7 @@ export let mouseY = 0;
 const GAME_KEYS = [
   'KeyW', 'KeyA', 'KeyS', 'KeyD',
   'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'ShiftLeft', 'ShiftRight', 'KeyE', 'KeyM', 'Enter', 'Space', 'KeyP',
+  'ShiftLeft', 'ShiftRight', 'KeyE', 'KeyF', 'KeyM', 'KeyL', 'Enter', 'Space', 'KeyP',
 ];
 
 export function installInput(canvas) {

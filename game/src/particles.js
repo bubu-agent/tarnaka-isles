@@ -1,6 +1,6 @@
-// Tarnaka Isles — particles: crystal sparkles, boat spray, petals on the
-// wind, fireflies at night, and the beacon's rising light. One list, one
-// update, one draw; the world spawns them, this file owns their life.
+// Jaksel Nights — particles: photo sparkles, exhaust smoke, dust from a
+// punch, leaves on the wind, and the golden flash of a taken photo. One
+// list, one update, one draw; the world spawns them, this file owns their life.
 export function newParticles() {
   return [];
 }
@@ -73,6 +73,12 @@ export function drawParticles(ctx, list, camX, camY) {
       ctx.fillStyle = '#ffe98a';
       ctx.beginPath();
       ctx.arc(sx, sy, p.size * (1 + p.life), 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.kind === 'dust' || p.kind === 'smoke') {
+      ctx.globalAlpha = t * 0.55;
+      ctx.fillStyle = p.kind === 'dust' ? '#c9b896' : '#55565c';
+      ctx.beginPath();
+      ctx.arc(sx, sy, p.size * (1 + p.life * 1.5), 0, Math.PI * 2);
       ctx.fill();
     }
   }

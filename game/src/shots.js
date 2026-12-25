@@ -1,4 +1,4 @@
-// Tarnaka Isles — screenshot staging.
+// Jaksel Nights — screenshot staging.
 // `?shot=<name>` puts the live game into a fixed, photogenic state before
 // the first frame: the same code path a player reaches, just with the
 // camera, the quest and the time of day chosen. Nothing is faked — the
@@ -6,49 +6,45 @@
 import { newQuestState } from './quest.js';
 
 const PRESETS = {
-  // Cover: sunset on Pulau Lentera — Raka below the lighthouse, the route
-  // diamond on the tower, the sailboat in the bay beyond, HUD on. Camera
-  // pinned low and close for the framing.
+  // Cover: sunset in Melawai — Dika on the street in front of Blok M
+  // Square, the red neon sign behind him, the blue Avanza beside him, the
+  // food stalls and the city around. Camera high on the avenue behind
+  // Dika, far enough that he, the mall and the car all read in one frame.
   cover: (s) => {
     s.dayT = 0.5;
-    s.player.x = 1240; s.player.y = 830;
+    s.player.x = 1350; s.player.y = 1050;
     s.player.facing = 'up';
     s.player.heading = -Math.PI / 2;
-    s.boat.x = 1350; s.boat.y = 250; s.boat.angle = -0.6;
     s.quests = newQuestState();
-    s.camOverride = { pos: [1380, 130, 1100], look: [1070, 60, 650] };
+    s.camOverride = { pos: [1400, 180, 1420], look: [1150, 60, 800] };
   },
-  // Full map overlay, midday, mid-journey (2 deliveries done).
+  // Full map overlay, midday, mid-journey (2 photos taken).
   map: (s) => {
     s.dayT = 0.3;
-    s.player.x = 2400; s.player.y = 2950;
-    s.boat.x = 1850; s.boat.y = 2700; s.boat.angle = -0.6;
+    s.player.x = 2400; s.player.y = 1750;
     s.quests = newQuestState();
-    s.quests.index = 2; s.quests.done = 2; s.quests.phase = 'pickup';
+    s.quests.index = 2; s.quests.done = 2; s.quests.rupiah = 90000;
     s.mapOpen = true;
   },
-  // Sailing along Tarnaka's east coast in the morning light, carrying the
-  // second delivery — island on one side, open sea on the other.
-  boat: (s) => {
-    s.dayT = 0.1;
-    s.player.onBoat = true;
-    s.boat.x = 2010; s.boat.y = 2180; s.boat.angle = -1.2; s.boat.speed = 220;
-    s.player.x = s.boat.x; s.player.y = s.boat.y;
-    s.player.heading = -1.2;
+  // Driving the blue Avanza down the avenue in the morning light, carrying
+  // the second photo mission — city on both sides.
+  car: (s) => {
+    s.dayT = 0.12;
+    s.player.inCar = true;
+    s.car.x = 2250; s.car.y = 1750; s.car.angle = 0; s.car.speed = 420; s.car.carId = 'avanza';
+    s.player.x = s.car.x; s.player.y = s.car.y;
+    s.player.heading = 0;
     s.quests = newQuestState();
-    s.quests.index = 1; s.quests.done = 1; s.quests.phase = 'deliver';
-    s.quests.carrying = 'Surat Angin';
+    s.quests.index = 1; s.quests.done = 1; s.quests.rupiah = 45000;
   },
-  // At the crystal ruins, handing over the third delivery at midday.
+  // At Warung Bakso Solo, about to take the third photo at midday.
   quest: (s) => {
     s.dayT = 0.32;
-    s.player.x = 2400; s.player.y = 2950;
-    s.player.facing = 'down';
-    s.player.heading = Math.PI / 2;
-    s.boat.x = 3200; s.boat.y = 3200; s.boat.angle = 2.2;
+    s.player.x = 1050; s.player.y = 2140;
+    s.player.facing = 'up';
+    s.player.heading = -Math.PI / 2;
     s.quests = newQuestState();
-    s.quests.index = 2; s.quests.done = 2; s.quests.phase = 'deliver';
-    s.quests.carrying = 'Benih Karang';
+    s.quests.index = 2; s.quests.done = 2; s.quests.rupiah = 90000;
   },
 };
 

@@ -1,17 +1,19 @@
-// Tarnaka Isles — Raka, the courier, on foot.
-// Walks on land and sand, sprints on Shift while stamina lasts, and is
-// blocked by water, rocks and buildings. Facing and walk-cycle phase live
-// here so the renderer can draw a walk that has weight.
+// Jaksel Nights — Dika, on foot in Jakarta Selatan.
+// Walks the streets and sidewalks, sprints on Shift while stamina lasts, is
+// blocked by buildings, and can throw a punch (E). Facing and walk-cycle
+// phase live here so the renderer can draw a walk that has weight.
 import { WALK_SPEED, SPRINT_SPEED, SPRINT_DRAIN, SPRINT_REGEN } from './config.js';
-import { isWalkable, isSand } from './world.js';
-import { held } from './input.js';
+import { isWalkable } from './world.js';
+import { held, hit } from './input.js';
 
 export function newPlayer(x, y) {
   return {
     x, y, vx: 0, vy: 0, dir: 1, facing: 'down',
     heading: Math.PI / 2, // 2D angle convention: atan2(my, mx); PI/2 = south
     stamina: 100, moving: false, sprinting: false,
-    walkPhase: 0, speed: 0, onBoat: false,
+    walkPhase: 0, speed: 0, inCar: false,
+    punchT: 0, // seconds left of the punch swing; 0 = not punching
+    arrested: 0, // seconds left standing hands-up while arrested
   };
 }
 
@@ -35,6 +37,14 @@ function blocked(x, y) {
 }
 
 export function updatePlayer(p, dt) {
+  // Arrested: hands up, no movement until the police lets you go.
+  if (p.arrested > 0) {
+    p.arrested -= dt;
+    p.speed = 0;
+    p.moving = false;
+    if (p.punchT > 0) p.punchT -= dt;
+    return;
+  }
   let mx = 0, my = 0;
   if (held('KeyW', 'ArrowUp')) my -= 1;
   if (held('KeyS', 'ArrowDown')) my += 1;
@@ -43,10 +53,17 @@ export function updatePlayer(p, dt) {
   const len = Math.hypot(mx, my) || 1;
   mx /= len; my /= len;
 
+  // Punch: E starts a 0.35s swing (like the video: E Pukul); you plant
+  // your feet while swinging.
+  if (hit('KeyE') && p.punchT <= 0) p.punchT = 0.35;
+  if (p.punchT > 0) {
+    p.punchT -= dt;
+    mx = 0; my = 0;
+  }
+
   const wantSprint = held('ShiftLeft', 'ShiftRight') && p.stamina > 1 && (mx !== 0 || my !== 0);
   p.sprinting = wantSprint;
-  let speed = wantSprint ? SPRINT_SPEED : WALK_SPEED;
-  if (isSand(p.x, p.y)) speed *= 0.85;
+  const speed = wantSprint ? SPRINT_SPEED : WALK_SPEED;
   p.speed = (mx !== 0 || my !== 0) ? speed : 0;
   p.moving = p.speed > 0;
 

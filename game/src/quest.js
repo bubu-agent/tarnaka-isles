@@ -1,97 +1,84 @@
-// Tarnaka Isles — the courier's work: five deliveries across the islands,
-// then lighting the last beacon. One quest is active at a time; each has a
-// pickup step and a delivery step, and the tracker, the map and the world
-// markers all read this one state.
-import { landmarkById } from './world.js';
+// Jaksel Nights — the photo missions: "SORE DI MELAWAI".
+// Walk or drive to each landmark and take its photo — the camera fires
+// automatically when you are close enough. Each photo pays Rp45.000; five
+// photos make Rp225.000, and the last one at Taman Kemang completes the
+// album. The tracker, the map and the world marker all read this one state.
+import { landmarkById, doorOf } from './world.js';
+
+export const MISSION_SET = 'SORE DI MELAWAI';
+export const PHOTO_PAY = 45000;
 
 export const QUESTS = [
-  {
-    id: 'q1', item: 'Kristal Cahaya', from: 'lighthouse', to: 'windmill',
-    title: 'Antar Kristal Cahaya',
-    pickup: 'Ambil Kristal Cahaya di Mercusuar Lentera',
-    deliver: 'Antar ke Kincir Angin di Pulau Angin',
-  },
-  {
-    id: 'q2', item: 'Surat Angin', from: 'windmill', to: 'village',
-    title: 'Antar Surat Angin',
-    pickup: 'Ambil Surat Angin di Kincir Angin',
-    deliver: 'Antar ke Desa Pelabuhan',
-  },
-  {
-    id: 'q3', item: 'Benih Karang', from: 'village', to: 'ruins',
-    title: 'Antar Benih Karang',
-    pickup: 'Ambil Benih Karang di Desa Pelabuhan',
-    deliver: 'Antar ke Reruntuhan Kristal',
-  },
-  {
-    id: 'q4', item: 'Lensa Prisma', from: 'ruins', to: 'observatory',
-    title: 'Antar Lensa Prisma',
-    pickup: 'Ambil Lensa Prisma di Reruntuhan Kristal',
-    deliver: 'Antar ke Observatorium Bintang',
-  },
-  {
-    id: 'q5', item: 'Peta Bintang', from: 'observatory', to: 'lighthouse',
-    title: 'Antar Peta Bintang',
-    pickup: 'Ambil Peta Bintang di Observatorium',
-    deliver: 'Antar kembali ke Mercusuar Lentera',
-  },
+  { id: 'q1', item: 'Foto Blok M Square', target: 'blokm', title: 'Foto Blok M Square' },
+  { id: 'q2', item: 'Foto Terminal Blok M', target: 'terminal', title: 'Foto Terminal Blok M' },
+  { id: 'q3', item: 'Foto Warung Bakso Solo', target: 'bakso', title: 'Foto Warung Bakso Solo' },
+  { id: 'q4', item: 'Foto Warung Sate Ayam', target: 'sate', title: 'Foto Warung Sate Ayam' },
+  { id: 'q5', item: 'Foto Stadion Senayan', target: 'senayan', title: 'Foto Stadion Senayan' },
 ];
 
+export const FINAL_TARGET = 'taman';
+
 export function newQuestState() {
-  return { index: 0, phase: 'pickup', carrying: null, done: 0, beaconLit: false, won: false };
+  return { index: 0, done: 0, rupiah: 0, won: false };
 }
 
 /** The landmark the player must reach right now. */
 export function currentTarget(qs) {
   if (qs.won) return null;
-  if (qs.index >= QUESTS.length) return landmarkById('lighthouse');
-  const q = QUESTS[qs.index];
-  return landmarkById(qs.phase === 'pickup' ? q.from : q.to);
+  if (qs.index >= QUESTS.length) return landmarkById(FINAL_TARGET);
+  return landmarkById(QUESTS[qs.index].target);
+}
+
+/** The door point of the current target (where the photo is taken). */
+export function currentTargetDoor(qs) {
+  const t = currentTarget(qs);
+  return t ? doorOf(t) : null;
 }
 
 /** The one-line instruction the tracker shows. */
 export function currentInstruction(qs) {
-  if (qs.won) return 'Tarnaka bersinar lagi. Terima kasih, Raka!';
-  if (qs.index >= QUESTS.length) return 'Nyalakan Beacon Terakhir di Mercusuar Lentera!';
-  const q = QUESTS[qs.index];
-  return qs.phase === 'pickup' ? q.pickup : q.deliver;
+  if (qs.won) return 'Album lengkap! Semua foto Sore di Melawai sudah diambil.';
+  if (qs.index >= QUESTS.length) return 'Foto terakhir: Taman Kemang!';
+  return `${QUESTS[qs.index].title}`;
 }
 
 /** The quest's title for the tracker header. */
 export function currentTitle(qs) {
-  if (qs.index >= QUESTS.length) return 'Beacon Terakhir';
-  return QUESTS[qs.index].title;
+  return MISSION_SET;
+}
+
+/** Distance in metres (10px = 1m) from the player to the current target. */
+export function targetDistanceM(qs, x, y) {
+  const d = currentTargetDoor(qs);
+  if (!d) return 0;
+  return Math.round(Math.hypot(d.x - x, d.y - y) / 10);
+}
+
+export function formatRupiah(n) {
+  return 'Rp' + n.toLocaleString('id-ID');
 }
 
 /**
- * Try to interact at the player's position.
+ * Try to take the photo at the player's position.
  * Returns a message for the toast, or null when nothing is in reach.
+ * Called every frame while playing — the camera fires on its own when the
+ * player is close enough to the target landmark.
  */
-export function interact(qs, x, y) {
+export function tryPhoto(qs, x, y) {
   if (qs.won) return null;
+  const door = currentTargetDoor(qs);
+  if (!door) return null;
+  if (Math.hypot(door.x - x, door.y - y) > 150) return null;
   if (qs.index >= QUESTS.length) {
-    const lm = landmarkById('lighthouse');
-    if (Math.hypot(lm.x - x, lm.y - y) < 150) {
-      qs.beaconLit = true;
-      qs.won = true;
-      return 'BEACON MENYALA! Cahaya Tarnaka kembali bersinar!';
-    }
-    return null;
+    qs.won = true;
+    return 'FOTO TERAKHIR! Album Sore di Melawai lengkap!';
   }
   const q = QUESTS[qs.index];
-  const target = landmarkById(qs.phase === 'pickup' ? q.from : q.to);
-  if (Math.hypot(target.x - x, target.y - y) > 150) return null;
-  if (qs.phase === 'pickup') {
-    qs.phase = 'deliver';
-    qs.carrying = q.item;
-    return `Mengambil ${q.item} — antar ke ${landmarkById(q.to).name}!`;
-  }
-  qs.phase = 'pickup';
-  qs.carrying = null;
+  qs.rupiah += PHOTO_PAY;
   qs.done += 1;
   qs.index += 1;
   if (qs.index >= QUESTS.length) {
-    return `${q.item} terkirim! Semua antar selesai — nyalakan beacon terakhir!`;
+    return `${q.item} — +${formatRupiah(PHOTO_PAY)}! Foto terakhir di Taman Kemang!`;
   }
-  return `${q.item} terkirim! (${qs.done}/5) Antar berikutnya: ${QUESTS[qs.index].title}`;
+  return `${q.item} — +${formatRupiah(PHOTO_PAY)}! (${qs.done}/5) Berikutnya: ${QUESTS[qs.index].title}`;
 }
