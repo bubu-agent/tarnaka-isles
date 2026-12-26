@@ -24,6 +24,7 @@ export const COLORS = {
   grassLight: '#86cb68',
   path: '#d9b978',
   pathDark: '#c4a05e',
+  pathLight: '#e6cc8f',
   leaf: '#3f9e4d',
   leafDark: '#2e7d3a',
   leafLight: '#5cb85f',

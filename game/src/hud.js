@@ -4,9 +4,8 @@
 // the world.
 
 import { VIEW_W, VIEW_H, COLORS, HOTBAR, CRYSTAL_TOTAL } from './config.js';
-import { T_SEA, T_SAND, T_GRASS, T_PATH } from './world.js';
 import { questDoneCount, questNextLabel } from './quest.js';
-import { formatClock } from './util.js';
+import { formatClock, smoothClosedPath, smoothOpenPath } from './util.js';
 
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
@@ -169,11 +168,6 @@ function drawItemIcon(ctx, id, cx, cy, s) {
 }
 
 function drawMinimap(ctx, g, x, y, size, showLabel = true) {
-  const { tiles } = g.world;
-  const tw = 50;
-  const th = 34;
-  const cw = size / tw;
-  const ch = size / th;
   ctx.save();
   rr(ctx, x - 6, y - 6, size + 12, size + 12, 10);
   ctx.fillStyle = COLORS.panel;
@@ -183,14 +177,27 @@ function drawMinimap(ctx, g, x, y, size, showLabel = true) {
   ctx.clip();
   ctx.fillStyle = COLORS.sea;
   ctx.fillRect(x, y, size, size);
-  for (let ty = 0; ty < th; ty++) {
-    for (let tx = 0; tx < tw; tx++) {
-      const t = tiles[ty * tw + tx];
-      if (t === T_SEA) continue;
-      ctx.fillStyle = t === T_SAND ? COLORS.sand : t === T_PATH ? COLORS.path : COLORS.grass;
-      ctx.fillRect(x + tx * cw, y + ty * ch, cw + 0.5, ch + 0.5);
-    }
+  // Smooth island: the same organic blobs as the world view, scaled
+  // down — no stepped pixel circle.
+  const { outline, roads } = g.world;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(size / 2400, size / 1632);
+  ctx.fillStyle = COLORS.sand;
+  smoothClosedPath(ctx, outline.sand);
+  ctx.fill();
+  ctx.fillStyle = COLORS.grass;
+  smoothClosedPath(ctx, outline.grass);
+  ctx.fill();
+  ctx.strokeStyle = COLORS.path;
+  ctx.lineWidth = 26;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const road of roads) {
+    smoothOpenPath(ctx, road);
+    ctx.stroke();
   }
+  ctx.restore();
   // Ruins marker.
   const rx = x + (g.world.ruins.cx / 2400) * size;
   const ry = y + (g.world.ruins.cy / 1632) * size;

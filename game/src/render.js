@@ -3,96 +3,151 @@
 // player. The camera transform is applied by the caller; this file
 // only paints what the camera can see.
 
-import { TILE, COLORS, PLAYER, SLIME, VIEW_W, VIEW_H } from './config.js';
-import { T_SEA, T_SAND, T_GRASS, T_PATH } from './world.js';
+import { TILE, COLORS, PLAYER, SLIME, VIEW_W, VIEW_H, ISLAND } from './config.js';
+import { smoothClosedPath, smoothOpenPath } from './util.js';
 
-function tileShade(tx, ty) {
-  // Stable per-tile variation from a tiny integer hash.
-  let h = (tx * 374761393 + ty * 668265263) | 0;
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  return (((h ^ (h >>> 16)) >>> 0) % 1000) / 1000;
+function inView(cam, zoom, x, y, pad) {
+  return x > cam.x - pad && x < cam.x + VIEW_W / zoom + pad
+    && y > cam.y - pad && y < cam.y + VIEW_H / zoom + pad;
 }
 
 function drawGround(ctx, g, cam, zoom) {
-  const x0 = Math.max(0, Math.floor(cam.x / TILE) - 1);
-  const y0 = Math.max(0, Math.floor(cam.y / TILE) - 1);
-  const x1 = Math.min(49, Math.ceil((cam.x + VIEW_W / zoom) / TILE) + 1);
-  const y1 = Math.min(33, Math.ceil((cam.y + VIEW_H / zoom) / TILE) + 1);
+  const time = g.elapsed;
+  const { outline, roads, decor } = g.world;
+  const vx0 = cam.x - 40;
+  const vy0 = cam.y - 40;
+  const vx1 = cam.x + VIEW_W / zoom + 40;
+  const vy1 = cam.y + VIEW_H / zoom + 40;
 
   // Sea base for the whole visible area.
   ctx.fillStyle = COLORS.sea;
-  ctx.fillRect(cam.x - 8, cam.y - 8, VIEW_W / zoom + 16, VIEW_H / zoom + 16);
+  ctx.fillRect(vx0, vy0, vx1 - vx0, vy1 - vy0);
 
-  for (let ty = y0; ty <= y1; ty++) {
-    for (let tx = x0; tx <= x1; tx++) {
-      const t = g.world.tiles[ty * 50 + tx];
-      const px = tx * TILE;
-      const py = ty * TILE;
-      const sh = tileShade(tx, ty);
-      if (t === T_SAND) {
-        ctx.fillStyle = sh < 0.5 ? COLORS.sand : COLORS.sandDark;
-        ctx.fillRect(px, py, TILE, TILE);
-        if (sh > 0.72) {
-          ctx.fillStyle = 'rgba(190, 150, 80, 0.5)';
-          ctx.beginPath();
-          ctx.arc(px + 12 + sh * 20, py + 14 + sh * 16, 2, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      } else if (t === T_GRASS) {
-        ctx.fillStyle = sh < 0.33 ? COLORS.grassDark : sh < 0.66 ? COLORS.grass : COLORS.grassLight;
-        ctx.fillRect(px, py, TILE, TILE);
-        // A few grass blades.
-        ctx.strokeStyle = 'rgba(40, 110, 40, 0.5)';
-        ctx.lineWidth = 1.5;
-        for (let i = 0; i < 3; i++) {
-          const gx = px + 8 + ((sh * 37 + i * 13) % 32);
-          const gy = py + 10 + ((sh * 53 + i * 17) % 28);
-          ctx.beginPath();
-          ctx.moveTo(gx, gy);
-          ctx.lineTo(gx + 2, gy - 6);
-          ctx.stroke();
-        }
-      } else if (t === T_PATH) {
-        ctx.fillStyle = sh < 0.5 ? COLORS.path : COLORS.pathDark;
-        ctx.fillRect(px, py, TILE, TILE);
-        ctx.fillStyle = 'rgba(140, 105, 55, 0.45)';
+  // Slow drifting wave arcs out in the open sea, on a ring around
+  // the island — soft white curves, never straight lines.
+  const icx = ISLAND.cx * TILE;
+  const icy = ISLAND.cy * TILE;
+  ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 6; i++) {
+    const a = i * 1.05 + 0.4;
+    const rr = 1.22 + 0.05 * Math.sin(i * 2.3);
+    const wx = icx + Math.cos(a) * ISLAND.rx * TILE * rr;
+    const wy = icy + Math.sin(a) * ISLAND.ry * TILE * rr;
+    if (!inView(cam, zoom, wx, wy, 120)) continue;
+    const drift = Math.sin(time * 0.25 + i * 1.7) * 7;
+    const tang = a + Math.PI / 2;
+    const dx = Math.cos(tang);
+    const dy = Math.sin(tang);
+    ctx.beginPath();
+    ctx.moveTo(wx - dx * 70 + dy * drift, wy - dy * 70 - dx * drift);
+    ctx.quadraticCurveTo(wx + dy * drift * 2, wy - dx * drift * 2, wx + dx * 70 + dy * drift, wy + dy * 70 - dx * drift);
+    ctx.stroke();
+  }
+
+  // The island itself: one smooth sand blob, one smooth grass blob.
+  // No tiles, no checkerboard — the shore is a bezier loop.
+  ctx.fillStyle = COLORS.sand;
+  smoothClosedPath(ctx, outline.sand);
+  ctx.fill();
+  ctx.fillStyle = COLORS.grass;
+  smoothClosedPath(ctx, outline.grass);
+  ctx.fill();
+
+  // Soft mottled grass: low-alpha ellipses scattered organically.
+  for (const p of decor.patches) {
+    if (!inView(cam, zoom, p.x, p.y, 40)) continue;
+    ctx.fillStyle = p.dark
+      ? `rgba(90, 170, 70, ${p.a})`
+      : `rgba(150, 210, 110, ${p.a})`;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, p.rx, p.ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // Grass blades: short strokes at scattered positions.
+  ctx.strokeStyle = 'rgba(40, 110, 40, 0.5)';
+  ctx.lineWidth = 1.5;
+  for (const b of decor.blades) {
+    if (!inView(cam, zoom, b.x, b.y, 12)) continue;
+    ctx.beginPath();
+    ctx.moveTo(b.x, b.y);
+    ctx.lineTo(b.x + Math.sin(b.ang) * 2, b.y - b.len);
+    ctx.stroke();
+  }
+  // Sand speckles.
+  ctx.fillStyle = 'rgba(190, 150, 80, 0.5)';
+  for (const s of decor.specks) {
+    if (!inView(cam, zoom, s.x, s.y, 8)) continue;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Dirt roads: thick smooth strokes with round caps, a lighter
+  // centre line, and speckles sampled along the curve.
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const road of roads) {
+    ctx.strokeStyle = COLORS.path;
+    ctx.lineWidth = 84;
+    smoothOpenPath(ctx, road);
+    ctx.stroke();
+    ctx.strokeStyle = COLORS.pathLight;
+    ctx.lineWidth = 44;
+    smoothOpenPath(ctx, road);
+    ctx.stroke();
+    // Speckles along each leg.
+    ctx.fillStyle = 'rgba(140, 105, 55, 0.4)';
+    for (let i = 0; i < road.length - 1; i++) {
+      const ax = road[i].x;
+      const ay = road[i].y;
+      const bx = road[i + 1].x;
+      const by = road[i + 1].y;
+      const len = Math.hypot(bx - ax, by - ay);
+      const nx = -(by - ay) / len;
+      const ny = (bx - ax) / len;
+      const steps = Math.max(2, Math.round(len / 34));
+      for (let k = 0; k <= steps; k++) {
+        const t = k / steps;
+        const off = (Math.sin(i * 12.9 + k * 7.7) * 0.5) * 30;
+        const px = ax + (bx - ax) * t + nx * off;
+        const py = ay + (by - ay) * t + ny * off;
+        if (!inView(cam, zoom, px, py, 8)) continue;
         ctx.beginPath();
-        ctx.arc(px + 10 + sh * 24, py + 12 + sh * 20, 2.5, 0, Math.PI * 2);
+        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
         ctx.fill();
       }
     }
   }
+  ctx.lineCap = 'butt';
 
-  // Animated foam where the sand meets the sea.
-  ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-  ctx.lineWidth = 2.5;
-  const wob = Math.sin(g.elapsed * 1.4) * 3;
-  for (let ty = y0; ty <= y1; ty++) {
-    for (let tx = x0; tx <= x1; tx++) {
-      if (g.world.tiles[ty * 50 + tx] !== T_SAND) continue;
-      const seaBelow = ty + 1 < 34 && g.world.tiles[(ty + 1) * 50 + tx] === T_SEA;
-      const seaAbove = ty - 1 >= 0 && g.world.tiles[(ty - 1) * 50 + tx] === T_SEA;
-      const seaLeft = tx - 1 >= 0 && g.world.tiles[ty * 50 + tx - 1] === T_SEA;
-      const seaRight = tx + 1 < 50 && g.world.tiles[ty * 50 + tx + 1] === T_SEA;
-      ctx.beginPath();
-      if (seaBelow) {
-        ctx.moveTo(tx * TILE + 6, (ty + 1) * TILE - 6 + wob);
-        ctx.quadraticCurveTo(tx * TILE + 24, (ty + 1) * TILE - 10 + wob, tx * TILE + 42, (ty + 1) * TILE - 6 + wob);
-      }
-      if (seaAbove) {
-        ctx.moveTo(tx * TILE + 6, ty * TILE + 6 - wob);
-        ctx.quadraticCurveTo(tx * TILE + 24, ty * TILE + 10 - wob, tx * TILE + 42, ty * TILE + 6 - wob);
-      }
-      if (seaLeft) {
-        ctx.moveTo(tx * TILE + 6 - wob, ty * TILE + 6);
-        ctx.quadraticCurveTo(tx * TILE + 10 - wob, ty * TILE + 24, tx * TILE + 6 - wob, ty * TILE + 42);
-      }
-      if (seaRight) {
-        ctx.moveTo((tx + 1) * TILE - 6 + wob, ty * TILE + 6);
-        ctx.quadraticCurveTo((tx + 1) * TILE - 10 + wob, ty * TILE + 24, (tx + 1) * TILE - 6 + wob, ty * TILE + 42);
-      }
-      ctx.stroke();
-    }
+  // Soft beach rim: a darker sand stroke just inside the shore.
+  ctx.strokeStyle = 'rgba(227, 198, 126, 0.7)';
+  ctx.lineWidth = 10;
+  smoothClosedPath(ctx, outline.sand);
+  ctx.stroke();
+
+  // Animated foam where the sand meets the sea: a soft white stroke
+  // along the shore plus pulsing foam bubbles just offshore.
+  ctx.strokeStyle = 'rgba(255,255,255,0.4)';
+  ctx.lineWidth = 5;
+  smoothClosedPath(ctx, outline.sand);
+  ctx.stroke();
+  const pts = outline.sand;
+  for (let i = 0; i < pts.length; i += 3) {
+    const p = pts[i];
+    const ox = p.x - icx;
+    const oy = p.y - icy;
+    const ol = Math.hypot(ox, oy) || 1;
+    const fx = p.x + (ox / ol) * 10;
+    const fy = p.y + (oy / ol) * 10;
+    if (!inView(cam, zoom, fx, fy, 16)) continue;
+    const pulse = 0.22 + 0.16 * Math.sin(time * 1.4 + i * 0.9);
+    ctx.fillStyle = `rgba(255,255,255,${pulse.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(fx, fy, 7, 4.5, Math.atan2(oy, ox), 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 
@@ -106,7 +161,9 @@ function drawShadow(ctx, x, y, rx, ry) {
 function drawTree(ctx, t) {
   drawShadow(ctx, t.x, t.y + 14, 20 * t.s, 7 * t.s);
   ctx.fillStyle = COLORS.trunk;
-  ctx.fillRect(t.x - 4 * t.s, t.y - 6, 8 * t.s, 22 * t.s);
+  ctx.beginPath();
+  ctx.roundRect(t.x - 4 * t.s, t.y - 6, 8 * t.s, 22 * t.s, 3 * t.s);
+  ctx.fill();
   const leaf = t.hue > 0 ? COLORS.leafLight : COLORS.leaf;
   ctx.fillStyle = COLORS.leafDark;
   ctx.beginPath();
@@ -159,9 +216,11 @@ function drawHut(ctx, h) {
   const x = h.x - h.w / 2;
   const y = h.y - h.h / 2;
   drawShadow(ctx, h.x, y + h.h + 4, h.w * 0.55, 9);
-  // Wood walls.
+  // Wood walls, corners softened.
   ctx.fillStyle = COLORS.wood;
-  ctx.fillRect(x + 8, y + h.h * 0.42, h.w - 16, h.h * 0.58);
+  ctx.beginPath();
+  ctx.roundRect(x + 8, y + h.h * 0.42, h.w - 16, h.h * 0.58, 5);
+  ctx.fill();
   ctx.strokeStyle = COLORS.woodDark;
   ctx.lineWidth = 2;
   for (let i = 1; i < 5; i++) {
@@ -170,26 +229,28 @@ function drawHut(ctx, h) {
     ctx.lineTo(x + 8 + (i * (h.w - 16)) / 5, y + h.h);
     ctx.stroke();
   }
-  // Door.
+  // Door, rounded top.
   ctx.fillStyle = '#5b3a1e';
-  ctx.fillRect(h.x - 13, y + h.h * 0.62, 26, h.h * 0.38);
+  ctx.beginPath();
+  ctx.roundRect(h.x - 13, y + h.h * 0.62, 26, h.h * 0.38, [8, 8, 2, 2]);
+  ctx.fill();
   ctx.fillStyle = '#ffd93b';
   ctx.beginPath();
   ctx.arc(h.x + 8, y + h.h * 0.8, 2.5, 0, Math.PI * 2);
   ctx.fill();
-  // Thatch roof.
+  // Thatch roof: curved slopes that bow outward, soft ridge.
   ctx.fillStyle = COLORS.thatchDark;
   ctx.beginPath();
   ctx.moveTo(x - 10, y + h.h * 0.48);
-  ctx.lineTo(h.x, y - 8);
-  ctx.lineTo(x + h.w + 10, y + h.h * 0.48);
+  ctx.quadraticCurveTo(x + h.w * 0.28, y - h.h * 0.24, h.x, y - 8);
+  ctx.quadraticCurveTo(x + h.w * 0.72, y - h.h * 0.24, x + h.w + 10, y + h.h * 0.48);
   ctx.closePath();
   ctx.fill();
   ctx.fillStyle = COLORS.thatch;
   ctx.beginPath();
   ctx.moveTo(x - 6, y + h.h * 0.46);
-  ctx.lineTo(h.x, y - 2);
-  ctx.lineTo(x + h.w + 6, y + h.h * 0.46);
+  ctx.quadraticCurveTo(x + h.w * 0.3, y - h.h * 0.18, h.x, y - 2);
+  ctx.quadraticCurveTo(x + h.w * 0.7, y - h.h * 0.18, x + h.w + 6, y + h.h * 0.46);
   ctx.closePath();
   ctx.fill();
   ctx.strokeStyle = 'rgba(160, 120, 50, 0.6)';
@@ -231,13 +292,17 @@ function drawFence(ctx, f) {
 
 function drawFarm(ctx, farm, time) {
   ctx.fillStyle = '#7a5230';
-  ctx.fillRect(farm.x, farm.y, farm.w, farm.h);
+  ctx.beginPath();
+  ctx.roundRect(farm.x, farm.y, farm.w, farm.h, 14);
+  ctx.fill();
   ctx.fillStyle = '#8f6538';
   for (let r = 0; r < farm.rows; r++) {
     for (let c = 0; c < farm.cols; c++) {
       const cx = farm.x + ((c + 0.5) * farm.w) / farm.cols;
       const cy = farm.y + ((r + 0.5) * farm.h) / farm.rows;
-      ctx.fillRect(cx - 14, cy - 8, 28, 16);
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 15, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
       // Carrots and cabbages, swaying a little.
       const sway = Math.sin(time * 1.2 + c * 1.3 + r * 2.1) * 1.5;
       ctx.fillStyle = c % 2 === 0 ? '#ff8c42' : '#7ec850';
@@ -303,23 +368,60 @@ function drawCampfire(ctx, fire, time, big) {
 
 function drawRuins(ctx, ruins, time) {
   const { x, y, w, h } = ruins;
-  // Stone platform.
+  // Weathered stone platform: a hand-cut, slightly chipped outline
+  // instead of a hard rectangle. Perimeter points jittered by a
+  // fixed hash so the shape is stable on every frame.
+  const hash = (i) => {
+    const s = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  const per = [];
+  const edgePts = 4;
+  for (let i = 0; i < edgePts; i++) { // top edge, left -> right
+    const t = (i + 0.5) / edgePts;
+    per.push({ x: x + w * t + (hash(i) - 0.5) * 8, y: y + (hash(i + 40) - 0.5) * 8 });
+  }
+  for (let i = 0; i < edgePts; i++) { // right edge, top -> bottom
+    const t = (i + 0.5) / edgePts;
+    per.push({ x: x + w + (hash(i + 80) - 0.5) * 8, y: y + h * t + (hash(i + 120) - 0.5) * 8 });
+  }
+  for (let i = 0; i < edgePts; i++) { // bottom edge, right -> left
+    const t = (i + 0.5) / edgePts;
+    per.push({ x: x + w * (1 - t) + (hash(i + 160) - 0.5) * 8, y: y + h + (hash(i + 200) - 0.5) * 8 });
+  }
+  for (let i = 0; i < edgePts; i++) { // left edge, bottom -> top
+    const t = (i + 0.5) / edgePts;
+    per.push({ x: x + (hash(i + 240) - 0.5) * 8, y: y + h * (1 - t) + (hash(i + 280) - 0.5) * 8 });
+  }
+  // Dark rim: same outline stroked thick, then the stone fill on top
+  // leaves a 4px dark edge around the weathered platform.
   ctx.fillStyle = COLORS.stoneDark;
-  ctx.fillRect(x - 4, y - 4, w + 8, h + 8);
+  smoothClosedPath(ctx, per);
+  ctx.fill();
+  ctx.strokeStyle = COLORS.stoneDark;
+  ctx.lineWidth = 8;
+  smoothClosedPath(ctx, per);
+  ctx.stroke();
   ctx.fillStyle = COLORS.stone;
-  ctx.fillRect(x, y, w, h);
+  smoothClosedPath(ctx, per);
+  ctx.fill();
+  // Slab seams: slightly wobbly, uneven lines — not a ruler grid.
   ctx.strokeStyle = 'rgba(60, 66, 76, 0.5)';
   ctx.lineWidth = 2;
   for (let i = 1; i < 6; i++) {
+    const t = i / 6;
+    const jx = (hash(i + 300) - 0.5) * 10;
     ctx.beginPath();
-    ctx.moveTo(x + (i * w) / 6, y);
-    ctx.lineTo(x + (i * w) / 6, y + h);
+    ctx.moveTo(x + w * t + jx, y + 4);
+    ctx.quadraticCurveTo(x + w * t - jx, y + h / 2, x + w * t + jx * 0.5, y + h - 4);
     ctx.stroke();
   }
   for (let i = 1; i < 4; i++) {
+    const t = i / 4;
+    const jy = (hash(i + 340) - 0.5) * 10;
     ctx.beginPath();
-    ctx.moveTo(x, y + (i * h) / 4);
-    ctx.lineTo(x + w, y + (i * h) / 4);
+    ctx.moveTo(x + 4, y + h * t + jy);
+    ctx.quadraticCurveTo(x + w / 2, y + h * t - jy, x + w - 4, y + h * t + jy * 0.5);
     ctx.stroke();
   }
   // Moss patches.
@@ -332,12 +434,18 @@ function drawRuins(ctx, ruins, time) {
   for (const p of ruins.pillars) {
     drawShadow(ctx, p.x, p.y + 8, 14, 5);
     ctx.fillStyle = '#b9bec7';
-    ctx.fillRect(p.x - 9, p.y - 46, 18, 52);
+    ctx.beginPath();
+    ctx.roundRect(p.x - 9, p.y - 46, 18, 52, 3);
+    ctx.fill();
     ctx.fillStyle = COLORS.stoneDark;
-    ctx.fillRect(p.x - 12, p.y - 52, 24, 8);
-    ctx.fillRect(p.x - 12, p.y + 2, 24, 7);
+    ctx.beginPath();
+    ctx.roundRect(p.x - 12, p.y - 52, 24, 8, 3);
+    ctx.roundRect(p.x - 12, p.y + 2, 24, 7, 3);
+    ctx.fill();
     ctx.fillStyle = 'rgba(255,255,255,0.25)';
-    ctx.fillRect(p.x - 9, p.y - 46, 4, 52);
+    ctx.beginPath();
+    ctx.roundRect(p.x - 9, p.y - 46, 4, 52, 2);
+    ctx.fill();
   }
   // Crystal pedestal + the glowing crystal.
   const pulse = 0.75 + Math.sin(time * 2.4) * 0.25;
@@ -385,8 +493,10 @@ function drawSign(ctx, sign) {
   ctx.strokeStyle = COLORS.woodDark;
   ctx.lineWidth = 2;
   const w = 128;
-  ctx.fillRect(sign.x - w / 2, sign.y - 26, w, 24);
-  ctx.strokeRect(sign.x - w / 2, sign.y - 26, w, 24);
+  ctx.beginPath();
+  ctx.roundRect(sign.x - w / 2, sign.y - 26, w, 24, 5);
+  ctx.fill();
+  ctx.stroke();
   ctx.fillStyle = '#3a2a1a';
   ctx.font = 'bold 13px system-ui, sans-serif';
   ctx.textAlign = 'center';

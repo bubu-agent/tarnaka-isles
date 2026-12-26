@@ -71,6 +71,42 @@ function stampPath(tiles, ax, ay, bx, by) {
   }
 }
 
+// One point on the island's smooth shore: binary-search the radius
+// where the same ellipse+noise formula as the tile grid crosses a
+// threshold. Thresholds are a touch generous (1.05 / 0.91 vs the
+// grid's 1.02 / 0.88) so no walkable tile pokes out of the drawing.
+function islandEdgePoint(angle, threshold) {
+  let lo = 0.5;
+  let hi = 1.35;
+  for (let i = 0; i < 24; i++) {
+    const mid = (lo + hi) / 2;
+    const tx = ISLAND.cx + Math.cos(angle) * ISLAND.rx * mid;
+    const ty = ISLAND.cy + Math.sin(angle) * ISLAND.ry * mid;
+    const wob = (smoothNoise(tx * 0.22, ty * 0.22, 7) - 0.5) * ISLAND.wobble;
+    const dx = (tx - ISLAND.cx) / ISLAND.rx;
+    const dy = (ty - ISLAND.cy) / ISLAND.ry;
+    const d = dx * dx + dy * dy + wob * 0.08;
+    if (d < threshold) lo = mid;
+    else hi = mid;
+  }
+  const s = (lo + hi) / 2;
+  const tx = ISLAND.cx + Math.cos(angle) * ISLAND.rx * s;
+  const ty = ISLAND.cy + Math.sin(angle) * ISLAND.ry * s;
+  return { x: tx * TILE, y: ty * TILE };
+}
+
+function islandOutline() {
+  const n = 96;
+  const sand = [];
+  const grass = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    sand.push(islandEdgePoint(a, 1.05));
+    grass.push(islandEdgePoint(a, 0.91));
+  }
+  return { sand, grass };
+}
+
 export function buildWorld() {
   const rng = mulberry32(20261227);
   const tiles = new Uint8Array(WORLD_TILES_W * WORLD_TILES_H);
@@ -93,6 +129,13 @@ export function buildWorld() {
       stampPath(tiles, road[i][0], road[i][1], road[i + 1][0], road[i + 1][1]);
     }
   }
+
+  // Smooth rendering data: the island shore as organic blobs (same
+  // formula as the tile grid, so drawing and walking agree), the
+  // roads as pixel polylines for curvy strokes, and soft ground
+  // decoration (ellipses and blades, never squares).
+  const outline = islandOutline();
+  const roads = ROADS.map((r) => r.map(([tx, ty]) => tileCenter(tx, ty, TILE)));
 
   const at = (tx, ty) => {
     if (tx < 0 || ty < 0 || tx >= WORLD_TILES_W || ty >= WORLD_TILES_H) return T_SEA;
@@ -169,6 +212,40 @@ export function buildWorld() {
     if (nearAnchor(tx, ty, 1.6)) continue;
     const p = tileCenter(tx, ty, TILE);
     shells.push({ x: p.x, y: p.y, kind: rng() < 0.5 ? 'shell' : 'star', rot: range(rng, 0, Math.PI * 2) });
+  }
+
+  // Soft ground decoration: mottled grass patches, grass blades and
+  // sand speckles. All ellipses / short strokes at scattered pixel
+  // positions — nothing tile-aligned, nothing square. Separate rng
+  // so nothing else in the world shifts.
+  const decor = { patches: [], blades: [], specks: [] };
+  const drng = mulberry32(20261228);
+  guard = 0;
+  while (decor.patches.length < 260 && guard++ < 5000) {
+    const x = range(drng, 0, WORLD_TILES_W * TILE);
+    const y = range(drng, 0, WORLD_TILES_H * TILE);
+    if (at(Math.floor(x / TILE), Math.floor(y / TILE)) !== T_GRASS) continue;
+    decor.patches.push({
+      x, y,
+      rx: range(drng, 14, 36),
+      ry: range(drng, 10, 24),
+      dark: drng() < 0.5,
+      a: range(drng, 0.06, 0.14),
+    });
+  }
+  guard = 0;
+  while (decor.blades.length < 220 && guard++ < 4000) {
+    const x = range(drng, 0, WORLD_TILES_W * TILE);
+    const y = range(drng, 0, WORLD_TILES_H * TILE);
+    if (at(Math.floor(x / TILE), Math.floor(y / TILE)) !== T_GRASS) continue;
+    decor.blades.push({ x, y, len: range(drng, 5, 9), ang: range(drng, -0.5, 0.5) });
+  }
+  guard = 0;
+  while (decor.specks.length < 140 && guard++ < 3000) {
+    const x = range(drng, 0, WORLD_TILES_W * TILE);
+    const y = range(drng, 0, WORLD_TILES_H * TILE);
+    if (at(Math.floor(x / TILE), Math.floor(y / TILE)) !== T_SAND) continue;
+    decor.specks.push({ x, y, r: range(drng, 1.5, 3) });
   }
 
   // ---- structures -------------------------------------------------------
@@ -282,6 +359,7 @@ export function buildWorld() {
 
   return {
     tiles, at, tileAtPx, collides,
+    outline, roads, decor,
     trees, palms, rocks, flowers, shells,
     huts, fences, farm, campfire, ruins, sign, barrels,
     crystals, slimeSpawns, spawn,
