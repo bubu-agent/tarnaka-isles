@@ -1,44 +1,89 @@
-// Tarnaka Isles — keyboard and mouse state.
-// One tiny module owns every key: the game reads `keys` and `pressed` (edge
-// triggers) instead of touching DOM events itself.
-export const keys = Object.create(null);   // key code -> held
-export const pressed = Object.create(null); // key code -> pressed this frame
-export let mouseX = 0;
-export let mouseY = 0;
+// Pulau Rantau — keyboard and mouse. Reads the raw events and turns
+// them into a small state object the main loop consumes each frame.
+// Edge-triggered actions (attack, talk, map) are flags the loop clears.
 
-const GAME_KEYS = [
-  'KeyW', 'KeyA', 'KeyS', 'KeyD',
-  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
-  'ShiftLeft', 'ShiftRight', 'KeyE', 'KeyF', 'KeyM', 'KeyL', 'Enter', 'Space', 'KeyP',
-];
+export function createInput() {
+  const input = {
+    up: false,
+    down: false,
+    left: false,
+    right: false,
+    sprint: false,
+    attackPressed: false,
+    interactPressed: false,
+    mapPressed: false,
+    usePressed: false,
+    slotPressed: -1,
+    clickX: 0,
+    clickY: 0,
+    clickPressed: false,
+    gesture: false,
+    keys: new Set(),
+  };
+  return input;
+}
 
-export function installInput(canvas) {
-  addEventListener('keydown', (e) => {
-    if (GAME_KEYS.includes(e.code)) e.preventDefault();
-    if (!e.repeat) pressed[e.code] = true;
-    keys[e.code] = true;
+const KEYMAP = {
+  KeyW: 'up',
+  ArrowUp: 'up',
+  KeyS: 'down',
+  ArrowDown: 'down',
+  KeyA: 'left',
+  ArrowLeft: 'left',
+  KeyD: 'right',
+  ArrowRight: 'right',
+  ShiftLeft: 'sprint',
+  ShiftRight: 'sprint',
+};
+
+export function attachInput(input, canvas, onGesture) {
+  window.addEventListener('keydown', (e) => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+      e.preventDefault();
+    }
+    if (e.repeat) return;
+    input.keys.add(e.code);
+    const mapped = KEYMAP[e.code];
+    if (mapped) input[mapped] = true;
+    if (e.code === 'Space') input.attackPressed = true;
+    if (e.code === 'KeyE') input.interactPressed = true;
+    if (e.code === 'KeyM') input.mapPressed = true;
+    if (e.code === 'KeyQ') input.usePressed = true;
+    if (e.code.startsWith('Digit')) {
+      const n = Number(e.code.slice(5));
+      if (n >= 1 && n <= 5) input.slotPressed = n - 1;
+    }
+    input.gesture = true;
+    if (onGesture) onGesture();
   });
-  addEventListener('keyup', (e) => { keys[e.code] = false; });
-  addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
-  canvas.addEventListener('mousemove', (e) => {
-    const r = canvas.getBoundingClientRect();
-    mouseX = e.clientX - r.left;
-    mouseY = e.clientY - r.top;
+
+  window.addEventListener('keyup', (e) => {
+    input.keys.delete(e.code);
+    const mapped = KEYMAP[e.code];
+    if (mapped) input[mapped] = false;
   });
-  canvas.addEventListener('mousedown', () => { pressed.Mouse0 = true; });
+
+  window.addEventListener('blur', () => {
+    input.up = input.down = input.left = input.right = input.sprint = false;
+    input.keys.clear();
+  });
+
+  canvas.addEventListener('pointerdown', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    input.clickX = ((e.clientX - rect.left) / rect.width) * 1280;
+    input.clickY = ((e.clientY - rect.top) / rect.height) * 800;
+    input.clickPressed = true;
+    input.attackPressed = true;
+    input.gesture = true;
+    if (onGesture) onGesture();
+  });
 }
 
-/** True while any of the given codes is held down. */
-export function held(...codes) {
-  return codes.some((c) => keys[c]);
-}
-
-/** True only on the frame the key went down. Consumed by endFrame(). */
-export function hit(...codes) {
-  return codes.some((c) => pressed[c]);
-}
-
-/** Call once per frame, after the game has read `pressed`. */
-export function endFrame() {
-  for (const k in pressed) pressed[k] = false;
+export function clearEdgeFlags(input) {
+  input.attackPressed = false;
+  input.interactPressed = false;
+  input.mapPressed = false;
+  input.usePressed = false;
+  input.slotPressed = -1;
+  input.clickPressed = false;
 }

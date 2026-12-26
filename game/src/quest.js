@@ -1,84 +1,58 @@
-// Jaksel Nights — the photo missions: "SORE DI MELAWAI".
-// Walk or drive to each landmark and take its photo — the camera fires
-// automatically when you are close enough. Each photo pays Rp45.000; five
-// photos make Rp225.000, and the last one at Taman Kemang completes the
-// album. The tracker, the map and the world marker all read this one state.
-import { landmarkById, doorOf } from './world.js';
+// Pulau Rantau — the quest. "Explore the Ancient Ruins" is three small
+// jobs: hear the elder out, gather crystals, and stand on the old
+// stones. The bar at the top of the screen counts them off.
 
-export const MISSION_SET = 'SORE DI MELAWAI';
-export const PHOTO_PAY = 45000;
+import { QUEST_TARGET_CRYSTALS } from './config.js';
 
-export const QUESTS = [
-  { id: 'q1', item: 'Foto Blok M Square', target: 'blokm', title: 'Foto Blok M Square' },
-  { id: 'q2', item: 'Foto Terminal Blok M', target: 'terminal', title: 'Foto Terminal Blok M' },
-  { id: 'q3', item: 'Foto Warung Bakso Solo', target: 'bakso', title: 'Foto Warung Bakso Solo' },
-  { id: 'q4', item: 'Foto Warung Sate Ayam', target: 'sate', title: 'Foto Warung Sate Ayam' },
-  { id: 'q5', item: 'Foto Stadion Senayan', target: 'senayan', title: 'Foto Stadion Senayan' },
-];
-
-export const FINAL_TARGET = 'taman';
-
-export function newQuestState() {
-  return { index: 0, done: 0, rupiah: 0, won: false };
+export function createQuest() {
+  return {
+    title: 'Explore the Ancient Ruins',
+    objectives: [
+      { id: 'talk', label: 'Talk to Elder Budi', done: false },
+      { id: 'crystals', label: `Collect ${QUEST_TARGET_CRYSTALS} crystals`, done: false, progress: 0, target: QUEST_TARGET_CRYSTALS },
+      { id: 'ruins', label: 'Reach the Ancient Ruins', done: false },
+    ],
+    completed: false,
+    bonusGiven: false,
+  };
 }
 
-/** The landmark the player must reach right now. */
-export function currentTarget(qs) {
-  if (qs.won) return null;
-  if (qs.index >= QUESTS.length) return landmarkById(FINAL_TARGET);
-  return landmarkById(QUESTS[qs.index].target);
+export function questDoneCount(q) {
+  return q.objectives.filter((o) => o.done).length;
 }
 
-/** The door point of the current target (where the photo is taken). */
-export function currentTargetDoor(qs) {
-  const t = currentTarget(qs);
-  return t ? doorOf(t) : null;
-}
+// Checks the world against the objectives. Returns the labels of any
+// objectives that just completed, so the main loop can toast them.
+export function questUpdate(q, g) {
+  const fresh = [];
+  const [talk, crystals, ruins] = q.objectives;
 
-/** The one-line instruction the tracker shows. */
-export function currentInstruction(qs) {
-  if (qs.won) return 'Album lengkap! Semua foto Sore di Melawai sudah diambil.';
-  if (qs.index >= QUESTS.length) return 'Foto terakhir: Taman Kemang!';
-  return `${QUESTS[qs.index].title}`;
-}
-
-/** The quest's title for the tracker header. */
-export function currentTitle(qs) {
-  return MISSION_SET;
-}
-
-/** Distance in metres (10px = 1m) from the player to the current target. */
-export function targetDistanceM(qs, x, y) {
-  const d = currentTargetDoor(qs);
-  if (!d) return 0;
-  return Math.round(Math.hypot(d.x - x, d.y - y) / 10);
-}
-
-export function formatRupiah(n) {
-  return 'Rp' + n.toLocaleString('id-ID');
-}
-
-/**
- * Try to take the photo at the player's position.
- * Returns a message for the toast, or null when nothing is in reach.
- * Called every frame while playing — the camera fires on its own when the
- * player is close enough to the target landmark.
- */
-export function tryPhoto(qs, x, y) {
-  if (qs.won) return null;
-  const door = currentTargetDoor(qs);
-  if (!door) return null;
-  if (Math.hypot(door.x - x, door.y - y) > 150) return null;
-  if (qs.index >= QUESTS.length) {
-    qs.won = true;
-    return 'FOTO TERAKHIR! Album Sore di Melawai lengkap!';
+  if (!talk.done && g.flags.talkedBudi) {
+    talk.done = true;
+    fresh.push(talk.label);
   }
-  const q = QUESTS[qs.index];
-  qs.rupiah += PHOTO_PAY;
-  qs.done += 1;
-  qs.index += 1;
-  if (qs.index >= QUESTS.length) {
-    return `${q.item} — +${formatRupiah(PHOTO_PAY)}! Foto terakhir di Taman Kemang!`;
+  if (!crystals.done) {
+    crystals.progress = Math.min(crystals.target, g.player.crystals);
+    if (crystals.progress >= crystals.target) {
+      crystals.done = true;
+      fresh.push(crystals.label);
+    }
   }
-  return `${q.item} — +${formatRupiah(PHOTO_PAY)}! (${qs.done}/5) Berikutnya: ${QUESTS[qs.index].title}`;
+  if (!ruins.done) {
+    const d = Math.hypot(g.player.x - g.world.ruins.cx, g.player.y - g.world.ruins.cy);
+    if (d < 170) {
+      ruins.done = true;
+      fresh.push(ruins.label);
+    }
+  }
+  if (!q.completed && q.objectives.every((o) => o.done)) {
+    q.completed = true;
+    fresh.push('Quest complete!');
+  }
+  return fresh;
+}
+
+export function questNextLabel(q) {
+  const next = q.objectives.find((o) => !o.done);
+  return next ? next.label : 'All done — the ruins are yours.';
 }

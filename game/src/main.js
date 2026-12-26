@@ -1,464 +1,354 @@
-// Jaksel Nights — bootstrap and game loop.
-// Builds the state, owns the frame loop, and wires input to the systems:
-// walk, drive, punch, photo missions, day/night, particles, sound. The
-// world, the HUD and the audio each live in their own file; this one only
-// connects them. The 3D world renders to #game (WebGL); the HUD draws on
-// #hud (2D, on top).
-import { VIEW_W, VIEW_H, DAY_LENGTH, WORLD_W, WORLD_H } from './config.js';
-import { LANDMARKS, TREES, isWalkable, AVENUES, STREETS } from './world.js';
-import { newPlayer, updatePlayer, registerSolids } from './player.js';
-import { newCar, updateCar, nearestParkedCar, updateTraffic } from './car.js';
-import { newQuestState, currentTarget, currentTargetDoor, tryPhoto } from './quest.js';
-import { newParticles, spawn, updateParticles } from './particles.js';
-import { newCamera, renderWorld, daylightOf, initRenderer, snapCamera } from './render.js';
-import { drawHUD, drawMapOverlay, drawTitle, drawWin } from './hud.js';
-import { installInput, hit, endFrame } from './input.js';
-import { startAudio, setMuted, playPickup, playDoor, playPunch, playShutter, playBeacon, maybeHorn } from './audio.js';
-import { applyShot } from './shots.js';
+// Pulau Rantau — the game loop. Builds the world, wires input to the
+// player, resolves sword hits and crystal pickups, keeps the quest
+// honest, and paints the world plus the HUD every frame.
+//
+// URL query "?shot=cover|map|combat|quest" stages the opening frame
+// for screenshots: the game itself always starts at the village.
+
+import {
+  VIEW_W, VIEW_H, TILE, WORLD_W, WORLD_H, TIME, PLAYER, SLIME,
+} from './config.js';
+import { buildWorld } from './world.js';
+import {
+  createPlayer, playerUpdate, playerHurt, playerHeal,
+  playerUseSelected, playerSelectSlot,
+} from './player.js';
+import { createNpcs, nearestNpc } from './npc.js';
+import { createSlimes, slimeUpdate, slimeDamage, slimeAliveCount } from './enemy.js';
+import { createQuest, questUpdate, questDoneCount } from './quest.js';
+import { drawWorld } from './render.js';
+import { drawHud } from './hud.js';
+import { createInput, attachInput, clearEdgeFlags } from './input.js';
+import { createAudio } from './audio.js';
+import { clamp, lerp, angleTo, angleDiff, tileCenter } from './util.js';
 
 const canvas = document.getElementById('game');
-canvas.width = VIEW_W;
-canvas.height = VIEW_H;
-initRenderer(canvas);
-const hudCanvas = document.getElementById('hud');
-hudCanvas.width = VIEW_W;
-hudCanvas.height = VIEW_H;
-const hud = hudCanvas.getContext('2d');
-installInput(canvas);
+const ctx = canvas.getContext('2d');
 
-const PEDESTRIANS = [
-  { x: 900, y: 1150, shirt: 0x4d8fd1, pants: 0x3a3f4a },
-  { x: 1500, y: 1150, shirt: 0x7a5fd0, pants: 0x2b2f38 },
-  { x: 1900, y: 1750, shirt: 0xd14d8f, pants: 0x3a3f4a },
-  { x: 2300, y: 1150, shirt: 0x3fae8a, pants: 0x2b2f38 },
-  { x: 2700, y: 2350, shirt: 0xe2603f, pants: 0x3a3f4a },
-  { x: 3300, y: 1750, shirt: 0xe8b13c, pants: 0x2b2f38 },
-  // Anak skena: kaus putih bertuliskan BLOK M + kaus hitam.
-  { x: 900, y: 1750, shirt: 0xf5f5f5, pants: 0x2b2f38, shirtText: 'BLOK M' },
-  { x: 2100, y: 1150, shirt: 0x1a1a1a, pants: 0x3a3f4a },
-  // v11 — crowd: 20 extra walkers so the streets read busy, not empty.
-  // v13 — they are the same Mixamo Remy model as Dika now (baked walk
-  // pose, no mixer — see render.js pedGroups), not the mc.glb courier.
-  // (the 2-jalan shot) and around the mall + terminal so the camera
-  // sees people at once.
-  { x: 2220, y: 1800, shirt: 0x2b7fd4, pants: 0x3a3f4a, crowd: true },
-  { x: 2280, y: 1900, shirt: 0xd14d8f, pants: 0x2b2f38, crowd: true },
-  { x: 2180, y: 1750, shirt: 0x5a8a3a, pants: 0x3a3f4a, crowd: true },
-  { x: 2320, y: 1750, shirt: 0xe8b13c, pants: 0x2b2f38, crowd: true },
-  { x: 2250, y: 1650, shirt: 0xf5f5f5, pants: 0x2b2f38, crowd: true },
-  { x: 2250, y: 2100, shirt: 0x8a5a33, pants: 0x3a3f4a, crowd: true },
-  { x: 2180, y: 2050, shirt: 0x3fae8a, pants: 0x2b2f38, crowd: true },
-  { x: 2320, y: 2150, shirt: 0x9a3a3a, pants: 0x3a3f4a, crowd: true },
-  { x: 1050, y: 1150, shirt: 0x3a6a9a, pants: 0x2b2f38, crowd: true },
-  { x: 1500, y: 1150, shirt: 0xd4a03c, pants: 0x3a3f4a, crowd: true },
-  { x: 1850, y: 1150, shirt: 0x6a4a8a, pants: 0x2b2f38, crowd: true },
-  { x: 1850, y: 1750, shirt: 0x4a8a6a, pants: 0x3a3f4a, crowd: true },
-  { x: 1050, y: 1750, shirt: 0xa03a5a, pants: 0x2b2f38, crowd: true },
-  { x: 650, y: 1150, shirt: 0x2a5a3a, pants: 0x3a3f4a, crowd: true },
-  { x: 650, y: 2350, shirt: 0xe88a2a, pants: 0x2b2f38, crowd: true },
-  { x: 1450, y: 2350, shirt: 0x4d8fd1, pants: 0x3a3f4a, crowd: true },
-  { x: 3050, y: 1150, shirt: 0x7a5fd0, pants: 0x2b2f38, crowd: true },
-  { x: 3850, y: 1750, shirt: 0xc0c0c8, pants: 0x3a3f4a, crowd: true },
-  { x: 4650, y: 2350, shirt: 0xe2603f, pants: 0x2b2f38, crowd: true },
-  { x: 3050, y: 2950, shirt: 0x3fae8a, pants: 0x3a3f4a, crowd: true },
-];
+const world = buildWorld();
+const player = createPlayer(world.spawn);
+const npcs = createNpcs();
+const slimes = createSlimes(world.slimeSpawns);
+const quest = createQuest();
+const input = createInput();
+const audio = createAudio();
 
-function newPedestrians() {
-  return PEDESTRIANS.map((p, i) => ({
-    ...p,
-    heading: (i * 1.1) % (Math.PI * 2),
-    walkPhase: i * 1.3,
-    moving: true,
-    flinch: 0,
-    tx: p.x, ty: p.y,
-    vx: 0, vy: 0,
-  }));
+const g = {
+  world,
+  player,
+  npcs,
+  slimes,
+  quest,
+  input,
+  audio,
+  timeMinutes: TIME.startMinutes,
+  day: 1,
+  cam: { x: 0, y: 0 },
+  zoom: 1,
+  dialogue: null,
+  toasts: [],
+  showMap: false,
+  prompt: null,
+  placedFires: [],
+  flags: { talkedBudi: false },
+  errors: [],
+  frames: 0,
+  sceneReady: false,
+  deadTimer: 0,
+  elapsed: 0,
+  shot: '',
+  version: 'pulau-rantau-2d-1',
+};
+
+window.addEventListener('error', (e) => {
+  g.errors.push(String((e && e.message) || 'unknown error'));
+});
+window.addEventListener('unhandledrejection', (e) => {
+  g.errors.push(`rejection: ${String((e && e.reason) || 'unknown')}`);
+});
+
+attachInput(input, canvas, () => audio.start());
+
+function toast(text) {
+  g.toasts.push({ text, life: 3.2 });
+  if (g.toasts.length > 4) g.toasts.shift();
 }
 
-function newState() {
-  return {
-    phase: 'title',           // title | playing | won
-    player: newPlayer(1250, 1080),
-    car: newCar(),
-    quests: newQuestState(),
-    particles: newParticles(),
-    pedestrians: newPedestrians(),
-    cam: newCamera(),
-    camOverride: null,      // title screen: fixed cinematic camera {pos, look}
-    dayT: 0.12,               // 0 = sunrise, 0.25 = noon, 0.5 = sunset
-    time: 0,
-    toast: '',
-    toastT: 0,
-    prompt: null,
-    mapOpen: false,
-    muted: false,
-    questTarget: null,
-    shot: '',
-    flashT: 0,
-    police: null,         // {x, y, heading, mode: chase|arrest|leave, ...}
-  };
+// ---- screenshot staging -------------------------------------------------
+function applyShot(name) {
+  g.shot = name;
+  if (name === 'cover') {
+    g.flags.talkedBudi = true; // quest reads (1/3) on the cover frame
+    player.faceX = 1;
+    player.faceY = 0.2;
+  } else if (name === 'map') {
+    g.showMap = true;
+  } else if (name === 'combat') {
+    const spot = tileCenter(24, 19, TILE);
+    player.x = spot.x;
+    player.y = spot.y;
+    player.faceX = 1;
+    player.faceY = 0;
+    // Two slimes in sword range, one already half-beaten.
+    slimes[0].x = spot.x + 52;
+    slimes[0].y = spot.y - 6;
+    slimes[0].hp = 15;
+    slimes[1].x = spot.x + 74;
+    slimes[1].y = spot.y + 34;
+    player.swingTimer = 0.2;
+    player.swingHitDone = false;
+    player.attackCooldown = 0.4;
+  } else if (name === 'quest') {
+    g.flags.talkedBudi = true;
+    player.crystals = 3;
+    // The three outlying crystals are already in the pocket.
+    for (const idx of [1, 2, 3]) g.world.crystals[idx].taken = true;
+    const spot = tileCenter(38, 17.5, TILE);
+    player.x = spot.x;
+    player.y = spot.y;
+    player.faceX = 0;
+    player.faceY = -1;
+  }
 }
 
-const state = newState();
-// Trees are solid: Dika walks around them.
-registerSolids(TREES.map((t) => ({ x: t.x, y: t.y, r: 10 })));
+const params = new URLSearchParams(window.location.search);
+const shotParam = params.get('shot');
+if (shotParam) applyShot(shotParam);
 
-// Screenshot staging: ?shot=cover|map|car|quest starts straight in the game.
-const shotName = applyShot(state, location.search);
-if (shotName) {
-  // Snap the 3D camera to the staged player on the first rendered frame.
-  snapCamera(state);
-}
-
-function showToast(msg) {
-  state.toast = msg;
-  state.toastT = 4;
-}
-
-/** Find a walkable spot next to the car so Dika can step out. */
-function findExitSpot(bx, by) {
-  for (let r = 50; r <= 140; r += 14) {
-    for (let a = 0; a < Math.PI * 2; a += Math.PI / 8) {
-      const x = bx + Math.cos(a) * r, y = by + Math.sin(a) * r;
-      if (isWalkable(x, y)) return { x, y };
+// ---- combat --------------------------------------------------------------
+function resolveSwordHit() {
+  const range = PLAYER.attackRange + SLIME.radius;
+  const facing = Math.atan2(player.faceY, player.faceX);
+  for (const s of slimes) {
+    if (s.dead) continue;
+    const d = Math.hypot(s.x - player.x, s.y - player.y);
+    if (d > range) continue;
+    const a = angleTo(player.x, player.y, s.x, s.y);
+    if (Math.abs(angleDiff(facing, a)) > PLAYER.attackArc / 2 + 0.35) continue;
+    const coins = slimeDamage(s, PLAYER.attackDamage, a);
+    if (coins > 0) {
+      player.coins += coins;
+      toast(`Slime kalah! +${coins} koin`);
+      audio.playCoin();
     }
   }
-  return null;
 }
 
-function tryCar() {
-  const { player, car } = state;
-  if (player.inCar) {
-    const spot = findExitSpot(car.x, car.y);
-    if (!spot) { showToast('Tidak ada tempat turun di sini.'); return; }
-    player.inCar = false;
-    player.x = spot.x; player.y = spot.y;
-    player.heading = car.angle;
-    car.carId = null;
-    playDoor();
-    showToast('Turun dari mobil.');
-    return;
-  }
-  const parked = nearestParkedCar(player.x, player.y);
-  if (!parked) return;
-  player.inCar = true;
-  car.x = parked.x; car.y = parked.y;
-  car.angle = parked.angle;
-  car.speed = 0;
-  car.carId = parked.id;
-  player.x = car.x; player.y = car.y;
-  playDoor();
-  showToast(`Naik ${parked.name}. WASD untuk nyetir, F untuk turun!`);
-}
+function update(dt) {
+  g.elapsed += dt;
 
-function computePrompt() {
-  const { player, car, quests } = state;
-  if (player.inCar) {
-    state.prompt = 'F — Turun dari Mobil';
-    return;
+  // Clock.
+  g.timeMinutes += TIME.minutesPerSecond * dt;
+  if (g.timeMinutes >= 24 * 60) {
+    g.timeMinutes -= 24 * 60;
+    g.day += 1;
+    toast(`Day ${g.day} — matahari terbit di Pulau Rantau`);
   }
-  if (nearestParkedCar(player.x, player.y)) {
-    state.prompt = 'F — Naik Mobil';
-    return;
+
+  // Map overlay freezes the world.
+  if (input.mapPressed) {
+    g.showMap = !g.showMap;
+    g.dialogue = null;
   }
-  const door = currentTargetDoor(quests);
-  if (door) {
-    const d = Math.hypot(door.x - player.x, door.y - player.y);
-    if (d < 320) {
-      const t = currentTarget(quests);
-      state.prompt = `📷 Dekati ${t ? t.name : ''} untuk foto`;
-      return;
+
+  // Dialogue: E (or a click) advances, movement is frozen.
+  const frozen = g.dialogue !== null || g.showMap;
+  if (g.dialogue && (input.interactPressed || input.clickPressed)) {
+    const d = g.dialogue;
+    d.index += 1;
+    if (d.index >= d.npc.lines.length) {
+      g.dialogue = null;
+    } else {
+      d.text = d.npc.lines[d.index];
+    }
+    input.interactPressed = false;
+    input.clickPressed = false;
+  }
+
+  // Mouse click aims the sword at the click point.
+  if (input.clickPressed && !g.dialogue && !g.showMap) {
+    const wx = g.cam.x + input.clickX / g.zoom;
+    const wy = g.cam.y + input.clickY / g.zoom;
+    const dx = wx - player.x;
+    const dy = wy - player.y;
+    const len = Math.hypot(dx, dy);
+    if (len > 8) {
+      player.faceX = dx / len;
+      player.faceY = dy / len;
     }
   }
-  state.prompt = null;
-}
 
-function updatePedestrians(dt) {
-  for (const p of state.pedestrians) {
-    if (p.flinch > 0) {
-      p.flinch -= dt;
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
-      p.moving = true;
-      p.walkPhase += dt * 12;
-      continue;
-    }
-    const d = Math.hypot(p.tx - p.x, p.ty - p.y);
-    if (d < 24) {
-      // Pick a new stroll target on a random road.
-      if (Math.random() < 0.5) {
-        p.tx = AVENUES[Math.floor(Math.random() * AVENUES.length)] + (Math.random() - 0.5) * 60;
-        p.ty = 200 + Math.random() * 3400;
-      } else {
-        p.tx = 200 + Math.random() * 4800;
-        p.ty = STREETS[Math.floor(Math.random() * STREETS.length)] + (Math.random() - 0.5) * 60;
+  // Hotbar selection and use.
+  if (input.slotPressed >= 0) playerSelectSlot(player, input.slotPressed);
+  if (input.usePressed) {
+    const action = playerUseSelected(player);
+    if (action) {
+      if (action.kind === 'heal') toast(`+${action.amount} HP`);
+      if (action.kind === 'torch') toast(action.on ? 'Obor menyala!' : 'Obor padam.');
+      if (action.kind === 'campfire') {
+        g.placedFires.push({ x: action.x, y: action.y });
+        toast('Api unggun dipasang — berdiri dekat untuk pulih.');
       }
     }
-    const ang = Math.atan2(p.ty - p.y, p.tx - p.x);
-    let diff = ang - p.heading;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    p.heading += diff * Math.min(1, dt * 4);
-    const sp = 55;
-    const nx = p.x + Math.cos(p.heading) * sp * dt;
-    const ny = p.y + Math.sin(p.heading) * sp * dt;
-    if (isWalkable(nx, ny)) { p.x = nx; p.y = ny; p.moving = true; }
-    else { p.tx = p.x; p.ty = p.y; p.moving = false; }
-    if (p.moving) p.walkPhase += dt * 7;
   }
-}
 
-function tryPunch() {
-  // E starts the swing in updatePlayer; the hit lands here, same frame.
-  // No punching from inside the car, and none while arrested.
-  if (state.player.inCar) return;
-  if (state.player.arrested > 0) return;
-  if (!hit('KeyE')) return;
-  playPunch();
-  const { player, pedestrians } = state;
-  const fx = player.x + Math.cos(player.heading) * 55;
-  const fy = player.y + Math.sin(player.heading) * 55;
-  let hitSomeone = false;
-  for (const p of pedestrians) {
-    if (Math.hypot(p.x - fx, p.y - fy) < 70) {
-      const a = Math.atan2(p.y - player.y, p.x - player.x);
-      p.vx = Math.cos(a) * 320;
-      p.vy = Math.sin(a) * 320;
-      p.flinch = 0.6;
-      hitSomeone = true;
-      spawn(state.particles, 'dust', p.x, p.y, 4);
+  // Movement + sword.
+  const moveInput = frozen
+    ? { up: false, down: false, left: false, right: false, sprint: false, attackPressed: false }
+    : input;
+  const wasSwinging = player.swingTimer > 0;
+  playerUpdate(player, dt, moveInput, world);
+  if (player.swingTimer > 0 && !wasSwinging) audio.playSwing();
+  if (player.swingTimer > 0 && !player.swingHitDone && player.swingTimer <= 0.18) {
+    player.swingHitDone = true;
+    resolveSwordHit();
+  }
+
+  // Slimes.
+  for (const s of slimes) slimeUpdate(s, dt, world, player);
+
+  // Crystal pickup by walking over.
+  for (const c of world.crystals) {
+    if (c.taken) continue;
+    if (Math.hypot(c.x - player.x, c.y - player.y) < 36) {
+      c.taken = true;
+      player.crystals += 1;
+      player.coins += 5;
+      toast(`Kristal ditemukan! (${player.crystals}/5) +5 koin`);
+      audio.playPickup();
     }
   }
-  if (hitSomeone) {
-    showToast('Buk! Pejalan kaki itu kaget.');
-    spawnPolice();
-  }
-}
 
-// --- police ------------------------------------------------------------------
-// Punch an NPC and a dark-blue uniformed officer comes for you: he runs
-// faster than walking but slower than sprinting. If he catches you, you
-// stand hands-up while he stands behind you ("Diam! Tangan ke belakang!"),
-// then he lets you go. Run far enough and he loses your trail. No wanted
-// stars, no health bar — like the video.
-function spawnPolice() {
-  if (state.police) return;
-  const { player } = state;
-  const ax = AVENUES[Math.floor(Math.random() * AVENUES.length)];
-  const sy = STREETS[Math.floor(Math.random() * STREETS.length)];
-  let px, py;
-  if (Math.random() < 0.5) {
-    px = ax;
-    py = Math.max(100, Math.min(WORLD_H - 100, player.y + (Math.random() < 0.5 ? -350 : 350)));
+  // Campfire warmth heals.
+  const fires = [world.campfire, ...g.placedFires];
+  for (const f of fires) {
+    if (Math.hypot(f.x - player.x, f.y - player.y) < 95) {
+      playerHeal(player, 2 * dt);
+      break;
+    }
+  }
+
+  // Interaction prompt + talk.
+  let prompt = null;
+  if (!frozen) {
+    const npc = nearestNpc(npcs, player.x, player.y, 90);
+    if (npc) {
+      prompt = `Tekan E — Bicara dengan ${npc.name}`;
+      if (input.interactPressed) {
+        g.dialogue = { npc, index: 0, name: npc.name, text: npc.lines[0] };
+        if (npc.name === 'Elder Budi') g.flags.talkedBudi = true;
+        audio.playTalk();
+      }
+    } else {
+      const crystal = world.crystals.find(
+        (c) => !c.taken && Math.hypot(c.x - player.x, c.y - player.y) < 44,
+      );
+      if (crystal) prompt = 'Tekan E — Ambil kristal';
+    }
+  }
+  g.prompt = prompt;
+
+  // Quest.
+  const fresh = questUpdate(quest, g);
+  for (const label of fresh) {
+    if (label === 'Quest complete!') {
+      if (!quest.bonusGiven) {
+        quest.bonusGiven = true;
+        player.coins += 50;
+        toast('Quest selesai! +50 koin');
+      }
+    } else {
+      toast(`✓ ${label}`);
+    }
+  }
+
+  // Fainted: wake up back at the village.
+  if (player.dead) {
+    g.deadTimer += dt;
+    if (g.deadTimer > 2.5) {
+      player.dead = false;
+      player.hp = player.maxHp;
+      player.x = world.spawn.x;
+      player.y = world.spawn.y;
+      g.deadTimer = 0;
+      toast('Kamu bangun lagi di desa.');
+    }
   } else {
-    px = Math.max(100, Math.min(WORLD_W - 100, player.x + (Math.random() < 0.5 ? -350 : 350)));
-    py = sy;
+    g.deadTimer = 0;
   }
-  state.police = {
-    x: px, y: py, heading: 0, mode: 'chase', timer: 0,
-    walkPhase: 0, moving: true, escapeT: 0,
-  };
-  showToast('Polisi datang! Lari (Shift) atau diam.');
+
+  // Camera follows the player.
+  const vw = VIEW_W / g.zoom;
+  const vh = VIEW_H / g.zoom;
+  const tx = clamp(player.x - vw / 2, 0, WORLD_W - vw);
+  const ty = clamp(player.y - vh / 2, 0, WORLD_H - vh);
+  const k = Math.min(1, dt * 6);
+  g.cam.x = lerp(g.cam.x, tx, k);
+  g.cam.y = lerp(g.cam.y, ty, k);
+
+  // Toasts decay.
+  for (const t of g.toasts) t.life -= dt;
+  g.toasts = g.toasts.filter((t) => t.life > 0);
+
+  audio.update(dt);
+  clearEdgeFlags(input);
 }
 
-function updatePolice(dt) {
-  const pol = state.police;
-  if (!pol) return;
-  const { player } = state;
-  if (pol.mode === 'chase') {
-    const d = Math.hypot(player.x - pol.x, player.y - pol.y);
-    if (d < 55 && !player.inCar) {
-      pol.mode = 'arrest';
-      pol.timer = 4;
-      player.arrested = 4;
-      pol.x = player.x - Math.cos(player.heading) * 36;
-      pol.y = player.y - Math.sin(player.heading) * 36;
-      pol.heading = player.heading;
-      pol.moving = false;
-      showToast('Diam! Tangan ke belakang!');
-      return;
-    }
-    if (d > 700) {
-      pol.escapeT += dt;
-      if (pol.escapeT > 3) { state.police = null; showToast('Polisi kehilangan jejakmu.'); return; }
-    } else pol.escapeT = 0;
-    const ang = Math.atan2(player.y - pol.y, player.x - pol.x);
-    let diff = ang - pol.heading;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    pol.heading += diff * Math.min(1, dt * 6);
-    const nx = pol.x + Math.cos(pol.heading) * 290 * dt;
-    const ny = pol.y + Math.sin(pol.heading) * 290 * dt;
-    if (isWalkable(nx, ny)) { pol.x = nx; pol.y = ny; pol.moving = true; }
-    else pol.moving = false;
-    pol.walkPhase += dt * 11;
-  } else if (pol.mode === 'arrest') {
-    pol.timer -= dt;
-    pol.x = player.x - Math.cos(player.heading) * 36;
-    pol.y = player.y - Math.sin(player.heading) * 36;
-    pol.heading = player.heading;
-    if (pol.timer <= 0) {
-      pol.mode = 'leave';
-      pol.timer = 3;
-      showToast('Polisi melepaskanmu. Jangan pukul orang lagi!');
-    }
-  } else if (pol.mode === 'leave') {
-    pol.timer -= dt;
-    pol.heading = Math.atan2(pol.y - player.y, pol.x - player.x);
-    pol.x += Math.cos(pol.heading) * 120 * dt;
-    pol.y += Math.sin(pol.heading) * 120 * dt;
-    pol.moving = true;
-    pol.walkPhase += dt * 8;
-    if (pol.timer <= 0) state.police = null;
-  }
-}
-
-let spawnAcc = 0;
-function spawnAmbient(dt) {
-  spawnAcc += dt;
-  if (spawnAcc < 0.25) return;
-  spawnAcc = 0;
-  const { player, car, quests, particles } = state;
-  const door = currentTargetDoor(quests);
-  if (door) spawn(particles, 'sparkle', door.x + (Math.random() - 0.5) * 90, door.y + (Math.random() - 0.5) * 60, 2);
-  if (player.inCar && car.driving && Math.random() < 0.5) {
-    const bx = car.x - Math.cos(car.angle) * 40;
-    const by = car.y - Math.sin(car.angle) * 40;
-    spawn(particles, 'smoke', bx, by, 1);
-  }
-  const night = 1 - daylightOf(state.dayT);
-  if (night > 0.5 && Math.random() < 0.5) {
-    const fx = player.x + (Math.random() - 0.5) * 700;
-    const fy = player.y + (Math.random() - 0.5) * 500;
-    if (isWalkable(fx, fy)) spawn(particles, 'firefly', fx, fy, 1);
-  }
-  if (Math.random() < 0.25) {
-    const px = player.x + (Math.random() - 0.5) * 600;
-    const py = player.y + (Math.random() - 0.5) * 400;
-    if (isWalkable(px, py)) spawn(particles, 'petal', px, py, 1);
-  }
+function render() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#2fa3d8';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  drawWorld(ctx, g);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  drawHud(ctx, g);
 }
 
 let last = performance.now();
-let lastRaw = last;
 function frame(now) {
-  // Clamp dt to [0, 0.05]: rAF timestamps can run behind performance.now()
-  // under software rendering, and a negative dt would rewind the clock and
-  // make the car's speed lerp explode away from its target.
-  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
-  // Unclamped real delta: the photo flash must fade in real time, or under
-  // slow software rendering it would white-out screenshots for seconds.
-  const rawDt = Math.max(0, Math.min(1, (now - lastRaw) / 1000));
-  lastRaw = now;
-  state.time += dt;
-
-  // First gesture starts the procedural audio (browser autoplay policy).
-  if (hit('Enter', 'Space', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Mouse0')) startAudio();
-  if (hit('KeyP')) { state.muted = !state.muted; setMuted(state.muted); }
-  if (hit('KeyL')) {
-    try {
-      if (document.fullscreenElement) document.exitFullscreen();
-      else document.documentElement.requestFullscreen();
-    } catch { /* fullscreen unavailable (headless) — ignore */ }
+  update(dt);
+  render();
+  g.frames += 1;
+  if (g.frames === 2) {
+    g.sceneReady = true;
+    // Center the camera on the player at once for the first frame.
+    const vw = VIEW_W / g.zoom;
+    const vh = VIEW_H / g.zoom;
+    g.cam.x = clamp(player.x - vw / 2, 0, WORLD_W - vw);
+    g.cam.y = clamp(player.y - vh / 2, 0, WORLD_H - vh);
   }
-
-  if (state.phase === 'title') {
-    // Slow cinematic drift over Blok M Square behind the title.
-    const cx = 1050 + Math.sin(state.time * 0.05) * 200;
-    const cz = 850 + Math.cos(state.time * 0.04) * 160;
-    state.camOverride = {
-      pos: [cx + 300, 300, cz + 480],
-      look: [1050, 60, 850],
-    };
-    if (hit('Enter', 'Space', 'Mouse0')) {
-      state.phase = 'playing';
-      state.camOverride = null;
-      startAudio();
-      showToast('Selamat datang di Jakarta Selatan! Ikuti garis kuning ke Blok M Square.');
-    }
-  } else if (state.phase === 'won') {
-    if (hit('Enter', 'Space', 'Mouse0')) {
-      Object.assign(state, newState());
-      state.phase = 'playing';
-      showToast('Jalan-jalan lagi! Foto 5 landmark dan lengkapi album.');
-    }
-  } else {
-    state.dayT = (state.dayT + dt / DAY_LENGTH) % 1;
-    if (hit('KeyM')) state.mapOpen = !state.mapOpen;
-    if (!state.mapOpen) {
-      if (state.player.inCar) {
-        updateCar(state.car, dt);
-        state.player.x = state.car.x;
-        state.player.y = state.car.y;
-        state.player.heading = state.car.angle;
-      } else {
-        updatePlayer(state.player, dt);
-      }
-      if (hit('KeyF')) tryCar();
-      tryPunch();
-      // Photo missions fire automatically when close to the target door.
-      const msg = tryPhoto(state.quests, state.player.x, state.player.y);
-      if (msg) {
-        state.flashT = 0.35;
-        playShutter();
-        if (state.quests.won) { playBeacon(); state.phase = 'won'; }
-        showToast(msg);
-      }
-    }
-    updatePedestrians(dt);
-    updatePolice(dt);
-    updateTraffic(dt);
-    state.questTarget = currentTarget(state.quests);
-    computePrompt();
-    spawnAmbient(dt);
-    maybeHorn(dt, state.player.inCar);
-  }
-
-  updateParticles(state.particles, dt);
-  if (state.toastT > 0) state.toastT -= dt;
-  if (state.flashT > 0) state.flashT -= rawDt;
-
-  renderWorld(state, state.time, dt);
-  if (state.phase === 'playing') {
-    drawHUD(hud, state);
-    if (state.mapOpen) drawMapOverlay(hud, state);
-  } else if (state.phase === 'title') {
-    drawTitle(hud, state);
-  } else if (state.phase === 'won') {
-    drawWin(hud, state);
-  }
-
-  endFrame();
   requestAnimationFrame(frame);
 }
 
-// Test hook: the play-test drives the game through this, never the DOM.
-window.__game = state;
-window.__jaksel = {
-  state,
-  start: () => { state.phase = 'playing'; },
-  questIndex: () => state.quests.index,
-  questDone: () => state.quests.done,
-  rupiah: () => state.quests.rupiah,
-  teleport: (x, y) => { state.player.x = x; state.player.y = y; state.player.inCar = false; },
-  enterCar: (id) => {
-    const pc = state.car;
-    const parked = { x: 1450, y: 1000, angle: -Math.PI / 2 };
-    pc.x = parked.x; pc.y = parked.y; pc.angle = parked.angle; pc.speed = 0; pc.carId = id || 'avanza';
-    state.player.inCar = true;
-    state.player.x = pc.x; state.player.y = pc.y;
+// Live state for the screenshot / playtest harness.
+window.__game = {
+  get sceneReady() { return g.sceneReady; },
+  get version() { return g.version; },
+  get shot() { return g.shot; },
+  get errors() { return g.errors; },
+  get frames() { return g.frames; },
+  get player() {
+    return {
+      x: Math.round(player.x),
+      y: Math.round(player.y),
+      hp: Math.round(player.hp),
+      stm: Math.round(player.stm),
+      coins: player.coins,
+      crystals: player.crystals,
+      dead: player.dead,
+    };
   },
-  punch: () => { state.player.punchT = 0.35; },
-  spawnPolice: () => spawnPolice(),
-  arrestNow: () => {
-    if (!state.police) spawnPolice();
-    const pol = state.police;
-    pol.x = state.player.x - Math.cos(state.player.heading) * 40;
-    pol.y = state.player.y - Math.sin(state.player.heading) * 40;
-    pol.mode = 'chase';
+  get quest() {
+    return {
+      done: questDoneCount(quest),
+      total: quest.objectives.length,
+      completed: quest.completed,
+    };
   },
+  get slimesAlive() { return slimeAliveCount(slimes); },
+  get dialogue() { return g.dialogue ? g.dialogue.name : null; },
+  get time() { return g.timeMinutes; },
 };
-window.__tarnaka = window.__jaksel;
 
 requestAnimationFrame(frame);

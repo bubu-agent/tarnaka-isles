@@ -1,317 +1,289 @@
-// Jaksel Nights — the city itself: a grid of Jakarta Selatan avenues and
-// streets, seven districts, six landmarks, parked cars you can drive, and
-// traffic that never stops. The map overlay and the minimap both read this
-// one definition, so the map always matches the world the player walks in.
-import { WORLD_W, WORLD_H } from './config.js';
-import { mulberry32 } from './random.js';
+// Pulau Rantau — the island itself. Builds the terrain grid, the dirt
+// paths, every tree, rock, fence, hut and ruin, and answers one
+// question for the rest of the game: "can something stand here?"
+//
+// Everything is placed from a fixed seed, so the island is identical
+// on every load and every screenshot.
 
-// --- street grid ------------------------------------------------------------
-// Avenues run north-south, streets east-west. Road centre lines:
-export const AVENUES = [650, 1450, 2250, 3050, 3850, 4650];
-export const STREETS = [550, 1150, 1750, 2350, 2950, 3450];
-export const ROAD_W = 130;
+import {
+  TILE, WORLD_TILES_W, WORLD_TILES_H, ISLAND, PLACES,
+  CRYSTAL_SPOTS, SLIME_SPAWNS,
+} from './config.js';
+import { mulberry32, range, rangeInt, tileCenter, clamp } from './util.js';
 
-export function isRoad(x, y) {
-  for (const ax of AVENUES) if (Math.abs(x - ax) < ROAD_W / 2) return true;
-  for (const sy of STREETS) if (Math.abs(y - sy) < ROAD_W / 2) return true;
-  return false;
-}
+export const T_SEA = 0;
+export const T_SAND = 1;
+export const T_GRASS = 2;
+export const T_PATH = 3;
 
-// --- districts (for the location label under the minimap) --------------------
-const DISTRICTS = [
-  { name: 'Melawai', x1: 0, y1: 0, x2: 1450, y2: 1150 },
-  { name: 'Pelataran Terminal', x1: 1450, y1: 0, x2: 2250, y2: 1150 },
-  { name: 'Senayan', x1: 3050, y1: 0, x2: 3850, y2: 1150 },
-  { name: 'Pasaraya Blok M', x1: 0, y1: 1150, x2: 1450, y2: 2350 },
-  { name: 'Kemang', x1: 2250, y1: 2350, x2: 3050, y2: 2950 },
-  { name: 'Tebet', x1: 3850, y1: 2350, x2: 4650, y2: 2950 },
-  { name: 'Kebayoran Baru', x1: 3050, y1: 2950, x2: 3850, y2: 3800 },
+// Dirt roads, as tile-space waypoints. The builder stamps path tiles
+// along each leg so the village, the ruins and the beaches connect.
+const ROADS = [
+  // village -> ancient ruins
+  [[14, 20], [20, 19], [27, 18], [33, 16], [37, 16]],
+  // village -> south beach
+  [[14, 22], [16, 26], [19, 30]],
+  // village -> farm
+  [[13, 21], [11, 23], [10, 24]],
+  // ruins -> north beach
+  [[39, 12], [41, 9], [42, 6]],
+  // village -> west forest
+  [[12, 19], [8, 17], [5, 14]],
+  // ruins -> east rocks
+  [[41, 14], [44, 17], [45, 19]],
 ];
 
-export function zoneOf(x, y) {
-  for (const d of DISTRICTS) {
-    if (x >= d.x1 && x < d.x2 && y >= d.y1 && y < d.y2) return d.name;
-  }
-  return 'Jakarta Selatan';
+function hashNoise(ix, iy, seed) {
+  let h = (ix * 374761393 + iy * 668265263 + seed * 974634) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return (((h ^ (h >>> 16)) >>> 0) % 10000) / 10000;
 }
 
-// --- landmarks ----------------------------------------------------------------
-export const LANDMARKS = [
-  {
-    id: 'blokm', kind: 'mall', x: 1050, y: 850,
-    name: 'Blok M Square', short: 'Blok M Square',
-    blurb: 'Mal legendaris Blok M — neon merahnya kelihatan dari ujung jalan.',
-    solid: { hw: 170, hd: 110 }, door: { x: 1050, y: 1010 },
-  },
-  {
-    id: 'terminal', kind: 'terminal', x: 1850, y: 850,
-    name: 'Terminal Blok M', short: 'Terminal',
-    blurb: 'Terminal bus tersibuk di Jakarta Selatan.',
-    solid: { hw: 130, hd: 90 }, door: { x: 1850, y: 990 },
-  },
-  {
-    id: 'bakso', kind: 'stall', x: 1050, y: 2050,
-    name: 'Warung Bakso Solo', short: 'Bakso Solo',
-    blurb: 'Bakso Solo paling ramai — antreannya sampai ke trotoar.',
-    solid: { hw: 42, hd: 28 }, door: { x: 1050, y: 2112 },
-  },
-  {
-    id: 'sate', kind: 'stall', x: 2650, y: 2050,
-    name: 'Warung Sate Ayam', short: 'Sate Ayam',
-    blurb: 'Sate ayam Madura, asapnya wangi sampai seberang jalan.',
-    solid: { hw: 42, hd: 28 }, door: { x: 2650, y: 2112 },
-  },
-  {
-    id: 'senayan', kind: 'stadium', x: 3450, y: 850,
-    name: 'Stadion Senayan', short: 'Stadion',
-    blurb: 'Stadion kebanggaan — lampu sorotnya menyala tiap malam minggu.',
-    solid: { hw: 150, hd: 120 }, door: { x: 3450, y: 1010 },
-  },
-  {
-    id: 'taman', kind: 'park', x: 2650, y: 2650,
-    name: 'Taman Kemang', short: 'Taman',
-    blurb: 'Taman rindang di tengah Kemang — tempat nongkrong sore hari.',
-    solid: null, door: { x: 2650, y: 2650 },
-  },
-];
-
-/** The point the player stands at to use a landmark (its front door). */
-export function doorOf(lm) {
-  return lm.door || { x: lm.x, y: lm.y };
+function smoothNoise(x, y, seed) {
+  const ix = Math.floor(x);
+  const iy = Math.floor(y);
+  const fx = x - ix;
+  const fy = y - iy;
+  const sx = fx * fx * (3 - 2 * fx);
+  const sy = fy * fy * (3 - 2 * fy);
+  const a = hashNoise(ix, iy, seed);
+  const b = hashNoise(ix + 1, iy, seed);
+  const c = hashNoise(ix, iy + 1, seed);
+  const d = hashNoise(ix + 1, iy + 1, seed);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
 }
 
-export function landmarkById(id) {
-  return LANDMARKS.find((l) => l.id === id);
-}
-
-// --- buildings: seeded per city block, never on roads or landmarks -----------
-const rand = mulberry32(20261226);
-export const BUILDINGS = [];
-// Block x/y spans between the roads (road width 130, so blocks are inset).
-const BLOCK_X = [[80, 520], [780, 1320], [1580, 2120], [2380, 2920], [3180, 3720], [3980, 4520], [4780, 5120]];
-const BLOCK_Y = [[80, 420], [680, 1020], [1280, 1620], [1880, 2220], [2480, 2820], [3080, 3320], [3580, 3720]];
-
-function nearLandmark(x, y, r) {
-  return LANDMARKS.some((l) => Math.hypot(l.x - x, l.y - y) < r);
-}
-
-// v15 — exact landmark clearance for the fill passes only (the main
-// pass keeps its conservative 260-radius test, so v14 buildings are
-// untouched). A fill building is clear if its footprint (+16 margin)
-// does not intersect any landmark's solid rectangle, and its
-// footprint (+60 margin) does not cover any landmark door — the door
-// is where the player stands to press E, and the 260-radius test
-// would have kept it open. The park has no solid footprint, so the
-// radius test was blocking buildable cells around it for nothing.
-function clearOfLandmarks(x, y, w, d) {
-  for (const l of LANDMARKS) {
-    if (l.solid) {
-      if (Math.abs(l.x - x) < l.solid.hw + w / 2 + 16 && Math.abs(l.y - y) < l.solid.hd + d / 2 + 16) return false;
-    }
-    const door = l.door;
-    if (door && Math.abs(door.x - x) < w / 2 + 60 && Math.abs(door.y - y) < d / 2 + 60) return false;
-  }
-  return true;
-}
-
-for (const [bx1, bx2] of BLOCK_X) {
-  for (const [by1, by2] of BLOCK_Y) {
-    // v11 — dense city: grid-pack each block (2 columns; 2 rows on tall
-    // blocks) instead of 1–2 random drops, so the skyline reads packed
-    // from the street. One building per cell with jitter; the overlap
-    // guard is a proper rectangle test (the old hypot-vs-widths test
-    // rejected vertical neighbours and capped the city at ~50 buildings).
-    const bw = bx2 - bx1, bd = by2 - by1;
-    const cols = 2;
-    const rows = bd >= 330 ? 2 : 1;
-    const cw = bw / cols, cd = bd / rows;
-    for (let cx = 0; cx < cols; cx++) {
-      for (let cy = 0; cy < rows; cy++) {
-        // Height classes (floor ≈ 34 units): low 5–7 floors, mid 8–16,
-        // tower 28–32. Towers get a bigger footprint so they read as
-        // proper high-rises, not stretched shoeboxes. Footprints are
-        // clamped to the cell so nothing pokes into the next cell.
-        // v14 — febri: "gedung lebih tinggi lagi". Tower 20 -> 28–32
-        // floors, mid 6–12 -> 8–16, low 4–6 -> 5–7. ONLY height
-        // changes (footprint + position untouched) so collision (2D)
-        // is identical to v13.
-        const cls = rand();
-        let h, w, d;
-        if (cls < 0.14) {           // tower: 28–32 floors
-          h = 950 + rand() * 140;
-          w = Math.min(200 + rand() * 100, cw - 16);
-          d = Math.min(180 + rand() * 100, cd - 16);
-        } else if (cls < 0.62) {    // mid: 8–16 floors
-          h = 280 + rand() * 260;
-          w = Math.min(140 + rand() * 120, cw - 16);
-          d = Math.min(120 + rand() * 120, cd - 16);
-        } else {                    // low: 5–7 floors
-          h = 170 + rand() * 70;
-          w = Math.min(110 + rand() * 110, cw - 16);
-          d = Math.min(100 + rand() * 100, cd - 16);
-        }
-        const cellX1 = bx1 + cx * cw, cellY1 = by1 + cy * cd;
-        const x = cellX1 + w / 2 + rand() * Math.max(1, cw - w);
-        const y = cellY1 + d / 2 + rand() * Math.max(1, cd - d);
-        if (nearLandmark(x, y, 260)) continue;
-        if (BUILDINGS.some((b) => Math.abs(b.x - x) < (b.w + w) / 2 + 12 && Math.abs(b.y - y) < (b.d + d) / 2 + 12)) continue;
-        BUILDINGS.push({
-          x, y, w, d, h,
-          hue: rand(),
-          // Weathered realistic city palette — muted greys, browns, beige,
-          // dark brick. No bright pastel.
-          tint: ['#8a7a6a', '#6e6258', '#9c8f7a', '#7a6a5c', '#5d4f42', '#a89a85', '#74604f', '#8d8578'][Math.floor(rand() * 8)],
-        });
+function stampPath(tiles, ax, ay, bx, by) {
+  const steps = Math.ceil(Math.hypot(bx - ax, by - ay) * 2) + 1;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const cx = ax + (bx - ax) * t;
+    const cy = ay + (by - ay) * t;
+    for (let dx = -1; dx <= 0; dx++) {
+      for (let dy = -1; dy <= 0; dy++) {
+        const tx = Math.round(cx) + dx;
+        const ty = Math.round(cy) + dy;
+        if (tx < 0 || ty < 0 || tx >= WORLD_TILES_W || ty >= WORLD_TILES_H) continue;
+        const at = tiles[ty * WORLD_TILES_W + tx];
+        if (at === T_GRASS || at === T_SAND) tiles[ty * WORLD_TILES_W + tx] = T_PATH;
       }
     }
   }
 }
 
-// v15 — febri: "gedung² nya kurang padet". Second fill pass: pack
-// smaller mid/low buildings into the leftover gaps of each block (the
-// 2x2 grid leaves ~38 cells empty and the jitter leaves gaps inside
-// the filled ones). Tighter 8-unit gap, footprints clamped inside the
-// block so nothing touches a road; towers are NOT added here — v14's
-// 28–32-floor towers stay exactly as they are. The rand stream
-// continues from the first pass, so every v14 building is unchanged.
-// Windows are instanced (one draw call per part for the whole city),
-// so +40-50 buildings cost ~50 extra box meshes, not 50 draw-call
-// explosions. Stops at FILL_TARGET (~178 total).
-const FILL_TARGET = 178;
-const TINTS = ['#8a7a6a', '#6e6258', '#9c8f7a', '#7a6a5c', '#5d4f42', '#a89a85', '#74604f', '#8d8578'];
-// v15 — CELL FILL (added after the dart pass only placed 15: random
-// darts almost never land in a whole empty cell). Walk the same grid;
-// any cell with no building centre in it gets one mid/low building
-// sized to the cell. A grid building's centre always falls inside its
-// own cell (footprints are clamped to the cell), so centre-in-cell is
-// an exact occupancy test. ~38 cells are empty, so this is what packs
-// the skyline.
-for (const [bx1, bx2] of BLOCK_X) {
-  for (const [by1, by2] of BLOCK_Y) {
-    const bw = bx2 - bx1, bd = by2 - by1;
-    const cols = 2;
-    const rows = bd >= 330 ? 2 : 1;
-    const cw = bw / cols, cd = bd / rows;
-    for (let cx = 0; cx < cols; cx++) {
-      for (let cy = 0; cy < rows; cy++) {
-        if (BUILDINGS.length >= FILL_TARGET) continue;
-        const cellX1 = bx1 + cx * cw, cellY1 = by1 + cy * cd;
-        const occupied = BUILDINGS.some((b) =>
-          b.x > cellX1 && b.x < cellX1 + cw && b.y > cellY1 && b.y < cellY1 + cd);
-        if (occupied) continue;
-        // Three jittered tries per empty cell — a neighbour crowding
-        // one edge still leaves room on the other side. Guard 4 (the
-        // plinth sticks out 1.5/side, so plinths still clear by ~1).
-        for (let t = 0; t < 3; t++) {
-          const mid = rand() < 0.55;
-          const h = mid ? 270 + rand() * 210 : 170 + rand() * 70;
-          const w = Math.min(110 + rand() * 90, cw - 16);
-          const d = Math.min(100 + rand() * 80, cd - 16);
-          const x = cellX1 + w / 2 + rand() * Math.max(1, cw - w);
-          const y = cellY1 + d / 2 + rand() * Math.max(1, cd - d);
-          if (!clearOfLandmarks(x, y, w, d)) continue;
-          if (BUILDINGS.some((b) => Math.abs(b.x - x) < (b.w + w) / 2 + 4 && Math.abs(b.y - y) < (b.d + d) / 2 + 4)) continue;
-          BUILDINGS.push({
-            x, y, w, d, h,
-            hue: rand(),
-            tint: TINTS[Math.floor(rand() * 8)],
-          });
-          break;
-        }
-      }
+export function buildWorld() {
+  const rng = mulberry32(20261227);
+  const tiles = new Uint8Array(WORLD_TILES_W * WORLD_TILES_H);
+
+  // Base terrain: wobbly ellipse island, sand ring, grass heart.
+  for (let ty = 0; ty < WORLD_TILES_H; ty++) {
+    for (let tx = 0; tx < WORLD_TILES_W; tx++) {
+      const wob = (smoothNoise(tx * 0.22, ty * 0.22, 7) - 0.5) * ISLAND.wobble;
+      const dx = (tx - ISLAND.cx) / ISLAND.rx;
+      const dy = (ty - ISLAND.cy) / ISLAND.ry;
+      const d = dx * dx + dy * dy + wob * 0.08;
+      let t = T_SEA;
+      if (d <= 1.02) t = T_SAND;
+      if (d <= 0.88) t = T_GRASS;
+      tiles[ty * WORLD_TILES_W + tx] = t;
     }
   }
-}
-for (const [bx1, bx2] of BLOCK_X) {
-  for (const [by1, by2] of BLOCK_Y) {
-    for (let attempt = 0; attempt < 25 && BUILDINGS.length < FILL_TARGET; attempt++) {
-      // Mid 8–14 floors or low 5–7 floors only; NARROW ruko-style
-      // footprints (70–120 wide) so they fit the slivers between the
-      // grid buildings — a 90–150 footprint almost never fits, which
-      // is why the first version of this pass only placed 6. Gap 4:
-      // the ground-floor plinth sticks out 1.5 per side, so plinths
-      // still clear by ~1.
-      const mid = rand() < 0.55;
-      const h = mid ? 270 + rand() * 210 : 170 + rand() * 70;
-      const w = 70 + rand() * 50;
-      const d = 60 + rand() * 40;
-      const x = bx1 + w / 2 + rand() * Math.max(1, (bx2 - bx1) - w);
-      const y = by1 + d / 2 + rand() * Math.max(1, (by2 - by1) - d);
-      if (!clearOfLandmarks(x, y, w, d)) continue;
-      if (BUILDINGS.some((b) => Math.abs(b.x - x) < (b.w + w) / 2 + 4 && Math.abs(b.y - y) < (b.d + d) / 2 + 4)) continue;
-      BUILDINGS.push({
-        x, y, w, d, h,
-        hue: rand(),
-        tint: TINTS[Math.floor(rand() * 8)],
-      });
+  for (const road of ROADS) {
+    for (let i = 0; i < road.length - 1; i++) {
+      stampPath(tiles, road[i][0], road[i][1], road[i + 1][0], road[i + 1][1]);
     }
   }
-}
 
-// --- street props, placed once from the seed ----------------------------------
-export const LAMPS = [];
-export const POLES = [];
-export const TREES = [];
-export const CARTS = [
-  { x: 900, y: 1200, kind: 'gorengan' },
-  { x: 2100, y: 1450, kind: 'kopi' },
-  { x: 3200, y: 2100, kind: 'gorengan' },
-  { x: 1500, y: 3100, kind: 'kopi' },
-  { x: 4100, y: 1450, kind: 'gorengan' },
-];
-// Shops along the Blok M street front (south side of street 1150, just off
-// the road). Their signs face north, toward the street and the mall.
-export const SHOPS = [
-  { id: 'phone', x: 800, y: 1240, hw: 45, hd: 25, name: 'Blok M Phone Store', sub: '', color: 0x2b7fd4 },
-  { id: 'vintage', x: 1050, y: 1240, hw: 45, hd: 25, name: 'Koleksi Kemeja Vintage', sub: 'Original Era 80-90an', color: 0x8a5a33 },
-  { id: 'roti', x: 1300, y: 1240, hw: 45, hd: 25, name: 'Roti & Kopi', sub: 'Blok M PASTRY', color: 0xe2603f },
-  { id: 'apotek', x: 1700, y: 1240, hw: 45, hd: 25, name: 'Apotek', sub: '', color: 0x3fae8a },
-];
-// Lamps along every avenue and street, alternating sides.
-for (const ax of AVENUES) {
-  for (let y = 300; y < WORLD_H - 200; y += 620) {
-    LAMPS.push({ x: ax + 78, y });
-    LAMPS.push({ x: ax - 78, y: y + 310 });
-  }
-}
-for (const sy of STREETS) {
-  for (let x = 350; x < WORLD_W - 200; x += 680) {
-    LAMPS.push({ x, y: sy + 78 });
-  }
-}
-// Power poles along the main avenue (Blok M road).
-for (let y = 250; y < WORLD_H - 200; y += 420) {
-  POLES.push({ x: 650 - 95, y });
-}
-// Trees in the park block and along sidewalks.
-for (let i = 0; i < 90; i++) {
-  const x = 80 + rand() * (WORLD_W - 160);
-  const y = 80 + rand() * (WORLD_H - 160);
-  if (isRoad(x, y)) continue;
-  if (nearLandmark(x, y, 200)) continue;
-  if (BUILDINGS.some((b) => Math.abs(b.x - x) < b.w / 2 + 24 && Math.abs(b.y - y) < b.d / 2 + 24)) continue;
-  TREES.push({ x, y, s: 0.8 + rand() * 0.6 });
-}
+  const at = (tx, ty) => {
+    if (tx < 0 || ty < 0 || tx >= WORLD_TILES_W || ty >= WORLD_TILES_H) return T_SEA;
+    return tiles[ty * WORLD_TILES_W + tx];
+  };
+  const nearAnchor = (tx, ty, radius) => {
+    const anchors = [
+      PLACES.village, PLACES.ruins, PLACES.farm, PLACES.campfire,
+      PLACES.hutA, PLACES.hutB, PLACES.signRuins, PLACES.spawn,
+      ...CRYSTAL_SPOTS, ...SLIME_SPAWNS,
+    ];
+    for (const a of anchors) {
+      const dx = tx - a.x;
+      const dy = ty - a.y;
+      if (dx * dx + dy * dy < radius * radius) return true;
+    }
+    return false;
+  };
 
-/** True anywhere a person or a car may go: inside the city, outside buildings. */
-export function isWalkable(x, y) {
-  if (x < 50 || y < 50 || x > WORLD_W - 50 || y > WORLD_H - 50) return false;
-  for (const b of BUILDINGS) {
-    if (Math.abs(b.x - x) < b.w / 2 + 16 && Math.abs(b.y - y) < b.d / 2 + 16) return false;
-  }
-  for (const lm of LANDMARKS) {
-    // Landmark footprints are solid rectangles; the door (just outside the
-    // footprint) is where the player stands to press E.
-    if (!lm.solid) continue;
-    if (Math.abs(lm.x - x) < lm.solid.hw + 16 && Math.abs(lm.y - y) < lm.solid.hd + 16) return false;
-  }
-  for (const s of SHOPS) {
-    if (Math.abs(s.x - x) < s.hw + 16 && Math.abs(s.y - y) < s.hd + 16) return false;
-  }
-  return true;
-}
+  const trees = [];
+  const palms = [];
+  const rocks = [];
+  const flowers = [];
+  const shells = [];
 
-/** The dotted route the map draws between two world points. */
-export function routeBetween(ax, ay, bx, by) {
-  return [{ x: ax, y: ay }, { x: bx, y: by }];
+  // Round leafy trees on grass, clear of roads and anchors.
+  let guard = 0;
+  while (trees.length < 85 && guard++ < 3000) {
+    const tx = rangeInt(rng, 1, WORLD_TILES_W - 2);
+    const ty = rangeInt(rng, 1, WORLD_TILES_H - 2);
+    if (at(tx, ty) !== T_GRASS) continue;
+    if (nearAnchor(tx, ty, 2.4)) continue;
+    const p = tileCenter(tx + range(rng, -0.25, 0.25), ty + range(rng, -0.25, 0.25), TILE);
+    if (trees.some((t) => Math.hypot(t.x - p.x, t.y - p.y) < 78)) continue;
+    if (palms.some((t) => Math.hypot(t.x - p.x, t.y - p.y) < 78)) continue;
+    trees.push({ x: p.x, y: p.y, s: range(rng, 0.85, 1.25), hue: range(rng, -8, 8) });
+  }
+  // Palms hug the sand.
+  guard = 0;
+  while (palms.length < 26 && guard++ < 3000) {
+    const tx = rangeInt(rng, 1, WORLD_TILES_W - 2);
+    const ty = rangeInt(rng, 1, WORLD_TILES_H - 2);
+    if (at(tx, ty) !== T_SAND) continue;
+    if (nearAnchor(tx, ty, 2.2)) continue;
+    const p = tileCenter(tx, ty, TILE);
+    if (palms.some((t) => Math.hypot(t.x - p.x, t.y - p.y) < 95)) continue;
+    if (trees.some((t) => Math.hypot(t.x - p.x, t.y - p.y) < 95)) continue;
+    palms.push({ x: p.x, y: p.y, s: range(rng, 0.9, 1.2), lean: range(rng, -0.35, 0.35) });
+  }
+  guard = 0;
+  while (rocks.length < 30 && guard++ < 2000) {
+    const tx = rangeInt(rng, 1, WORLD_TILES_W - 2);
+    const ty = rangeInt(rng, 1, WORLD_TILES_H - 2);
+    const t = at(tx, ty);
+    if (t !== T_GRASS && t !== T_SAND) continue;
+    if (nearAnchor(tx, ty, 2.0)) continue;
+    const p = tileCenter(tx, ty, TILE);
+    rocks.push({ x: p.x, y: p.y, s: range(rng, 0.6, 1.3) });
+  }
+  guard = 0;
+  while (flowers.length < 90 && guard++ < 2000) {
+    const tx = rangeInt(rng, 1, WORLD_TILES_W - 2);
+    const ty = rangeInt(rng, 1, WORLD_TILES_H - 2);
+    if (at(tx, ty) !== T_GRASS) continue;
+    if (nearAnchor(tx, ty, 1.6)) continue;
+    const p = tileCenter(tx + range(rng, -0.3, 0.3), ty + range(rng, -0.3, 0.3), TILE);
+    flowers.push({ x: p.x, y: p.y, color: ['#ffd93b', '#ff8fb3', '#ffffff', '#c9a0ff'][rangeInt(rng, 0, 3)] });
+  }
+  guard = 0;
+  while (shells.length < 16 && guard++ < 1500) {
+    const tx = rangeInt(rng, 1, WORLD_TILES_W - 2);
+    const ty = rangeInt(rng, 1, WORLD_TILES_H - 2);
+    if (at(tx, ty) !== T_SAND) continue;
+    if (nearAnchor(tx, ty, 1.6)) continue;
+    const p = tileCenter(tx, ty, TILE);
+    shells.push({ x: p.x, y: p.y, kind: rng() < 0.5 ? 'shell' : 'star', rot: range(rng, 0, Math.PI * 2) });
+  }
+
+  // ---- structures -------------------------------------------------------
+  const hut = (tile, w, h) => {
+    const c = tileCenter(tile.x, tile.y, TILE);
+    return { x: c.x, y: c.y, w: w * TILE, h: h * TILE };
+  };
+  const huts = [hut(PLACES.hutA, 3.2, 2.6), hut(PLACES.hutB, 3.0, 2.4)];
+
+  // Wooden fences as short wall segments (pixel coords, axis aligned).
+  const fence = (x1, y1, x2, y2) => ({ x1: x1 * TILE, y1: y1 * TILE, x2: x2 * TILE, y2: y2 * TILE });
+  const fences = [
+    fence(8.4, 15.2, 8.4, 19.4),
+    fence(8.4, 19.4, 11.5, 19.4),
+    fence(17.6, 13.2, 17.6, 16.4),
+    fence(17.6, 13.2, 20.4, 13.2),
+    // Farm enclosure: west and south sides, north left open as the gate.
+    fence(6.8, 23.8, 6.8, 26.2),
+    fence(6.8, 26.2, 11.2, 26.2),
+    fence(11.2, 23.8, 11.2, 25.0),
+  ];
+
+  const farmC = tileCenter(PLACES.farm.x, PLACES.farm.y, TILE);
+  const farm = { x: farmC.x - 2 * TILE, y: farmC.y - TILE, w: 4 * TILE, h: 2 * TILE, rows: 2, cols: 5 };
+
+  const camp = tileCenter(PLACES.campfire.x, PLACES.campfire.y, TILE);
+  const campfire = { x: camp.x, y: camp.y };
+
+  // Ancient ruins: a stone platform with pillars and a crystal
+  // pedestal. The platform floor is walkable; pillars and the
+  // pedestal block. A low back wall closes the north side.
+  const ruinsC = tileCenter(PLACES.ruins.x, PLACES.ruins.y, TILE);
+  const ruins = {
+    x: ruinsC.x - 3.1 * TILE,
+    y: ruinsC.y - 2.1 * TILE,
+    w: 6.2 * TILE,
+    h: 4.2 * TILE,
+    cx: ruinsC.x,
+    cy: ruinsC.y,
+    pillars: [
+      { x: ruinsC.x - 2.5 * TILE, y: ruinsC.y - 1.5 * TILE },
+      { x: ruinsC.x - 2.5 * TILE, y: ruinsC.y + 1.5 * TILE },
+      { x: ruinsC.x + 2.5 * TILE, y: ruinsC.y - 1.5 * TILE },
+      { x: ruinsC.x + 2.5 * TILE, y: ruinsC.y + 1.5 * TILE },
+      { x: ruinsC.x - 0.9 * TILE, y: ruinsC.y - 1.7 * TILE },
+      { x: ruinsC.x + 0.9 * TILE, y: ruinsC.y - 1.7 * TILE },
+    ],
+  };
+  const signC = tileCenter(PLACES.signRuins.x, PLACES.signRuins.y, TILE);
+  const sign = { x: signC.x, y: signC.y };
+
+  const barrels = [
+    { x: (PLACES.hutA.x + 2.1) * TILE, y: (PLACES.hutA.y + 1.2) * TILE },
+    { x: (PLACES.hutA.x + 2.1) * TILE, y: (PLACES.hutA.y + 1.9) * TILE },
+    { x: (PLACES.hutB.x - 2.0) * TILE, y: (PLACES.hutB.y + 1.0) * TILE },
+  ];
+
+  // ---- collision --------------------------------------------------------
+  const circles = [];
+  const rects = [];
+  for (const t of trees) circles.push({ x: t.x, y: t.y + 8, r: 11 });
+  for (const t of palms) circles.push({ x: t.x, y: t.y + 6, r: 9 });
+  for (const r of rocks) circles.push({ x: r.x, y: r.y, r: 13 * r.s });
+  for (const h of huts) rects.push({ x: h.x - h.w / 2, y: h.y - h.h / 2, w: h.w, h: h.h });
+  for (const f of fences) {
+    if (f.x1 === f.x2) rects.push({ x: f.x1 - 5, y: Math.min(f.y1, f.y2), w: 10, h: Math.abs(f.y2 - f.y1) });
+    else rects.push({ x: Math.min(f.x1, f.x2), y: f.y1 - 5, w: Math.abs(f.x2 - f.x1), h: 10 });
+  }
+  rects.push({ x: farm.x, y: farm.y, w: farm.w, h: farm.h });
+  circles.push({ x: campfire.x, y: campfire.y, r: 16 });
+  for (const p of ruins.pillars) circles.push({ x: p.x, y: p.y, r: 13 });
+  circles.push({ x: ruins.cx, y: ruins.cy, r: 20 }); // crystal pedestal
+  rects.push({ x: ruins.x, y: ruins.y, w: ruins.w, h: 12 }); // back wall
+  for (const b of barrels) circles.push({ x: b.x, y: b.y, r: 12 });
+
+  const tileAtPx = (x, y) => at(Math.floor(x / TILE), Math.floor(y / TILE));
+
+  function terrainBlocked(x, y, r) {
+    // Sample the circle's edge: sea is the only terrain that blocks.
+    const pts = [[x, y - r], [x, y + r], [x - r, y], [x + r, y], [x, y]];
+    for (const [px, py] of pts) {
+      if (tileAtPx(px, py) === T_SEA) return true;
+    }
+    return false;
+  }
+
+  function collides(x, y, r) {
+    if (terrainBlocked(x, y, r)) return true;
+    for (const c of circles) {
+      const dx = x - c.x;
+      const dy = y - c.y;
+      const rr = r + c.r;
+      if (dx * dx + dy * dy < rr * rr) return true;
+    }
+    for (const rc of rects) {
+      const nx = clamp(x, rc.x, rc.x + rc.w);
+      const ny = clamp(y, rc.y, rc.y + rc.h);
+      const dx = x - nx;
+      const dy = y - ny;
+      if (dx * dx + dy * dy < r * r) return true;
+    }
+    return false;
+  }
+
+  const crystals = CRYSTAL_SPOTS.map((s) => {
+    const p = tileCenter(s.x, s.y, TILE);
+    return { x: p.x, y: p.y, label: s.label, taken: false, bob: range(rng, 0, Math.PI * 2) };
+  });
+  const slimeSpawns = SLIME_SPAWNS.map((s) => tileCenter(s.x, s.y, TILE));
+  const spawn = tileCenter(PLACES.spawn.x, PLACES.spawn.y, TILE);
+
+  return {
+    tiles, at, tileAtPx, collides,
+    trees, palms, rocks, flowers, shells,
+    huts, fences, farm, campfire, ruins, sign, barrels,
+    crystals, slimeSpawns, spawn,
+  };
 }
