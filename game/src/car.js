@@ -9,7 +9,7 @@ import { held } from './input.js';
 // near the terminal, red near Kemang). They sit on the road so you can
 // drive straight out. Traffic cars are never enterable.
 export const PARKED_CARS = [
-  { id: 'avanza', x: 1450, y: 1000, angle: -Math.PI / 2, color: 0x2b7fd4, name: 'Avanza Biru' },
+  { id: 'avanza', x: 1450, y: 1000, angle: -Math.PI / 2, color: 0xf58220, name: 'Sedan Oranye' },
   { id: 'putih', x: 1450, y: 1500, angle: Math.PI / 2, color: 0xe8e8e0, name: 'Mobil Putih' },
   { id: 'merah', x: 3050, y: 2450, angle: 0, color: 0xd94f3d, name: 'Mobil Merah' },
 ];
@@ -51,35 +51,53 @@ export function updateCar(car, dt) {
 }
 
 // --- traffic: cars that loop along one road, ping-pong at the ends ----------
-const TRAFFIC_COLORS = [0x2b7fd4, 0xe8e8e0, 0xc0c0c8, 0xd94f3d, 0xe8c33c, 0x3a3f4a, 0x7a5fd0, 0x2f8f5a];
+// v11 — busy streets: 3 cars per road (was 1), so the avenues read full,
+// not empty. Same-lane pairs keep near-equal speeds and far-apart starts
+// so they rarely catch each other. Lanes follow right-hand traffic:
+// northbound/eastbound on the +33 lane, southbound/westbound on -33.
+// v13 — was ±28: the cars grew to ~63 wide (2.5x Dika) and opposite
+// cars overlapped by up to 7 units when passing; at ±33 the widest
+// pair clears by ~3 and the outer edge (64.6) stays inside the road
+// half-width (65). Motors keep the centreline (Jakarta lane-splitting).
+const TRAFFIC_COLORS = [0x2b7fd4, 0xe8e8e0, 0xc0c0c8, 0xd94f3d, 0xe8c33c, 0xf58220, 0x1c1c1c, 0x4a5a3a];
 export const TRAFFIC = [];
 {
   let i = 0;
-  for (const ax of AVENUES) {
+  const addTrafficCar = (x, y, angle, speed, vertical, min, max, motor = false) => {
     TRAFFIC.push({
-      x: ax + (i % 2 ? -28 : 28), y: 400 + i * 420, angle: i % 2 ? Math.PI / 2 : -Math.PI / 2,
-      speed: 190 + (i * 23) % 90, vertical: true, min: 300, max: WORLD_H - 300,
+      x, y, angle, speed, vertical, min, max,
       color: TRAFFIC_COLORS[i % TRAFFIC_COLORS.length],
+      ...(motor ? { motor: true } : {}),
     });
     i++;
+  };
+  for (const ax of AVENUES) {
+    for (let k = 0; k < 3; k++) {
+      const north = k % 2 === 0;
+      const start = 350 + ((i * 977 + k * 1400) % 2900);
+      addTrafficCar(
+        ax + (north ? 33 : -33), start,
+        north ? -Math.PI / 2 : Math.PI / 2,
+        190 + ((i * 13 + k * 7) % 30), true, 300, WORLD_H - 300,
+      );
+    }
   }
   for (const sy of STREETS) {
-    TRAFFIC.push({
-      x: 400 + i * 380, y: sy + (i % 2 ? -28 : 28), angle: i % 2 ? Math.PI : 0,
-      speed: 180 + (i * 29) % 90, vertical: false, min: 300, max: WORLD_W - 300,
-      color: TRAFFIC_COLORS[i % TRAFFIC_COLORS.length],
-    });
-    i++;
+    for (let k = 0; k < 3; k++) {
+      const east = k % 2 === 0;
+      const start = 350 + ((i * 977 + k * 1400) % 4300);
+      addTrafficCar(
+        start, sy + (east ? 33 : -33),
+        east ? 0 : Math.PI,
+        185 + ((i * 13 + k * 7) % 30), false, 300, WORLD_W - 300,
+      );
+    }
   }
-  // Two motorbikes in the traffic flow (red and dark), like the video.
-  TRAFFIC.push({
-    x: 2250, y: 900, angle: -Math.PI / 2, speed: 300, vertical: true,
-    min: 300, max: WORLD_H - 300, color: 0xd94f3d, motor: true,
-  });
-  TRAFFIC.push({
-    x: 900, y: 1750, angle: 0, speed: 320, vertical: false,
-    min: 300, max: WORLD_W - 300, color: 0x2b2f38, motor: true,
-  });
+  // Four motorbikes in the traffic flow (red and dark), like the video.
+  addTrafficCar(2250, 900, -Math.PI / 2, 300, true, 300, WORLD_H - 300, true);
+  addTrafficCar(900, 1750, 0, 320, false, 300, WORLD_W - 300, true);
+  addTrafficCar(3050, 1150, -Math.PI / 2, 310, true, 300, WORLD_H - 300, true);
+  addTrafficCar(4650, 2350, Math.PI, 330, false, 300, WORLD_W - 300, true);
 }
 
 export function updateTraffic(dt) {

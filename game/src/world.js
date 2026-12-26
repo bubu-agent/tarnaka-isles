@@ -95,22 +95,154 @@ function nearLandmark(x, y, r) {
   return LANDMARKS.some((l) => Math.hypot(l.x - x, l.y - y) < r);
 }
 
+// v15 — exact landmark clearance for the fill passes only (the main
+// pass keeps its conservative 260-radius test, so v14 buildings are
+// untouched). A fill building is clear if its footprint (+16 margin)
+// does not intersect any landmark's solid rectangle, and its
+// footprint (+60 margin) does not cover any landmark door — the door
+// is where the player stands to press E, and the 260-radius test
+// would have kept it open. The park has no solid footprint, so the
+// radius test was blocking buildable cells around it for nothing.
+function clearOfLandmarks(x, y, w, d) {
+  for (const l of LANDMARKS) {
+    if (l.solid) {
+      if (Math.abs(l.x - x) < l.solid.hw + w / 2 + 16 && Math.abs(l.y - y) < l.solid.hd + d / 2 + 16) return false;
+    }
+    const door = l.door;
+    if (door && Math.abs(door.x - x) < w / 2 + 60 && Math.abs(door.y - y) < d / 2 + 60) return false;
+  }
+  return true;
+}
+
 for (const [bx1, bx2] of BLOCK_X) {
   for (const [by1, by2] of BLOCK_Y) {
-    const n = 1 + Math.floor(rand() * 2);
-    for (let i = 0; i < n; i++) {
-      const w = 110 + rand() * 150;
-      const d = 100 + rand() * 140;
+    // v11 — dense city: grid-pack each block (2 columns; 2 rows on tall
+    // blocks) instead of 1–2 random drops, so the skyline reads packed
+    // from the street. One building per cell with jitter; the overlap
+    // guard is a proper rectangle test (the old hypot-vs-widths test
+    // rejected vertical neighbours and capped the city at ~50 buildings).
+    const bw = bx2 - bx1, bd = by2 - by1;
+    const cols = 2;
+    const rows = bd >= 330 ? 2 : 1;
+    const cw = bw / cols, cd = bd / rows;
+    for (let cx = 0; cx < cols; cx++) {
+      for (let cy = 0; cy < rows; cy++) {
+        // Height classes (floor ≈ 34 units): low 5–7 floors, mid 8–16,
+        // tower 28–32. Towers get a bigger footprint so they read as
+        // proper high-rises, not stretched shoeboxes. Footprints are
+        // clamped to the cell so nothing pokes into the next cell.
+        // v14 — febri: "gedung lebih tinggi lagi". Tower 20 -> 28–32
+        // floors, mid 6–12 -> 8–16, low 4–6 -> 5–7. ONLY height
+        // changes (footprint + position untouched) so collision (2D)
+        // is identical to v13.
+        const cls = rand();
+        let h, w, d;
+        if (cls < 0.14) {           // tower: 28–32 floors
+          h = 950 + rand() * 140;
+          w = Math.min(200 + rand() * 100, cw - 16);
+          d = Math.min(180 + rand() * 100, cd - 16);
+        } else if (cls < 0.62) {    // mid: 8–16 floors
+          h = 280 + rand() * 260;
+          w = Math.min(140 + rand() * 120, cw - 16);
+          d = Math.min(120 + rand() * 120, cd - 16);
+        } else {                    // low: 5–7 floors
+          h = 170 + rand() * 70;
+          w = Math.min(110 + rand() * 110, cw - 16);
+          d = Math.min(100 + rand() * 100, cd - 16);
+        }
+        const cellX1 = bx1 + cx * cw, cellY1 = by1 + cy * cd;
+        const x = cellX1 + w / 2 + rand() * Math.max(1, cw - w);
+        const y = cellY1 + d / 2 + rand() * Math.max(1, cd - d);
+        if (nearLandmark(x, y, 260)) continue;
+        if (BUILDINGS.some((b) => Math.abs(b.x - x) < (b.w + w) / 2 + 12 && Math.abs(b.y - y) < (b.d + d) / 2 + 12)) continue;
+        BUILDINGS.push({
+          x, y, w, d, h,
+          hue: rand(),
+          // Weathered realistic city palette — muted greys, browns, beige,
+          // dark brick. No bright pastel.
+          tint: ['#8a7a6a', '#6e6258', '#9c8f7a', '#7a6a5c', '#5d4f42', '#a89a85', '#74604f', '#8d8578'][Math.floor(rand() * 8)],
+        });
+      }
+    }
+  }
+}
+
+// v15 — febri: "gedung² nya kurang padet". Second fill pass: pack
+// smaller mid/low buildings into the leftover gaps of each block (the
+// 2x2 grid leaves ~38 cells empty and the jitter leaves gaps inside
+// the filled ones). Tighter 8-unit gap, footprints clamped inside the
+// block so nothing touches a road; towers are NOT added here — v14's
+// 28–32-floor towers stay exactly as they are. The rand stream
+// continues from the first pass, so every v14 building is unchanged.
+// Windows are instanced (one draw call per part for the whole city),
+// so +40-50 buildings cost ~50 extra box meshes, not 50 draw-call
+// explosions. Stops at FILL_TARGET (~178 total).
+const FILL_TARGET = 178;
+const TINTS = ['#8a7a6a', '#6e6258', '#9c8f7a', '#7a6a5c', '#5d4f42', '#a89a85', '#74604f', '#8d8578'];
+// v15 — CELL FILL (added after the dart pass only placed 15: random
+// darts almost never land in a whole empty cell). Walk the same grid;
+// any cell with no building centre in it gets one mid/low building
+// sized to the cell. A grid building's centre always falls inside its
+// own cell (footprints are clamped to the cell), so centre-in-cell is
+// an exact occupancy test. ~38 cells are empty, so this is what packs
+// the skyline.
+for (const [bx1, bx2] of BLOCK_X) {
+  for (const [by1, by2] of BLOCK_Y) {
+    const bw = bx2 - bx1, bd = by2 - by1;
+    const cols = 2;
+    const rows = bd >= 330 ? 2 : 1;
+    const cw = bw / cols, cd = bd / rows;
+    for (let cx = 0; cx < cols; cx++) {
+      for (let cy = 0; cy < rows; cy++) {
+        if (BUILDINGS.length >= FILL_TARGET) continue;
+        const cellX1 = bx1 + cx * cw, cellY1 = by1 + cy * cd;
+        const occupied = BUILDINGS.some((b) =>
+          b.x > cellX1 && b.x < cellX1 + cw && b.y > cellY1 && b.y < cellY1 + cd);
+        if (occupied) continue;
+        // Three jittered tries per empty cell — a neighbour crowding
+        // one edge still leaves room on the other side. Guard 4 (the
+        // plinth sticks out 1.5/side, so plinths still clear by ~1).
+        for (let t = 0; t < 3; t++) {
+          const mid = rand() < 0.55;
+          const h = mid ? 270 + rand() * 210 : 170 + rand() * 70;
+          const w = Math.min(110 + rand() * 90, cw - 16);
+          const d = Math.min(100 + rand() * 80, cd - 16);
+          const x = cellX1 + w / 2 + rand() * Math.max(1, cw - w);
+          const y = cellY1 + d / 2 + rand() * Math.max(1, cd - d);
+          if (!clearOfLandmarks(x, y, w, d)) continue;
+          if (BUILDINGS.some((b) => Math.abs(b.x - x) < (b.w + w) / 2 + 4 && Math.abs(b.y - y) < (b.d + d) / 2 + 4)) continue;
+          BUILDINGS.push({
+            x, y, w, d, h,
+            hue: rand(),
+            tint: TINTS[Math.floor(rand() * 8)],
+          });
+          break;
+        }
+      }
+    }
+  }
+}
+for (const [bx1, bx2] of BLOCK_X) {
+  for (const [by1, by2] of BLOCK_Y) {
+    for (let attempt = 0; attempt < 25 && BUILDINGS.length < FILL_TARGET; attempt++) {
+      // Mid 8–14 floors or low 5–7 floors only; NARROW ruko-style
+      // footprints (70–120 wide) so they fit the slivers between the
+      // grid buildings — a 90–150 footprint almost never fits, which
+      // is why the first version of this pass only placed 6. Gap 4:
+      // the ground-floor plinth sticks out 1.5 per side, so plinths
+      // still clear by ~1.
+      const mid = rand() < 0.55;
+      const h = mid ? 270 + rand() * 210 : 170 + rand() * 70;
+      const w = 70 + rand() * 50;
+      const d = 60 + rand() * 40;
       const x = bx1 + w / 2 + rand() * Math.max(1, (bx2 - bx1) - w);
       const y = by1 + d / 2 + rand() * Math.max(1, (by2 - by1) - d);
-      if (nearLandmark(x, y, 260)) continue;
-      if (BUILDINGS.some((b) => Math.hypot(b.x - x, b.y - y) < (b.w + w) / 2 + 30)) continue;
-      const tall = rand() < 0.18;
+      if (!clearOfLandmarks(x, y, w, d)) continue;
+      if (BUILDINGS.some((b) => Math.abs(b.x - x) < (b.w + w) / 2 + 4 && Math.abs(b.y - y) < (b.d + d) / 2 + 4)) continue;
       BUILDINGS.push({
-        x, y, w, d,
-        h: tall ? 200 + rand() * 130 : 55 + rand() * 110,
+        x, y, w, d, h,
         hue: rand(),
-        tint: ['#8a8f9a', '#7d8290', '#9aa0ab', '#6f7480', '#a8a29a'][Math.floor(rand() * 5)],
+        tint: TINTS[Math.floor(rand() * 8)],
       });
     }
   }

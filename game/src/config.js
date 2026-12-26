@@ -19,25 +19,25 @@ export const CAR_RADIUS = 140;      // px: how close to a parked car to enter it
 export const VIEW_W = 1280;         // logical viewport the screenshots are taken at
 export const VIEW_H = 800;
 
-// Palette: warm Jakarta dusk — asphalt, concrete, neon, sodium lamps.
+// Palette: bright NJ41 daytime — pastel walls, white lane lines, blue sky.
 export const COLORS = {
-  asphalt: '#26272c',
+  asphalt: '#2a2320',
   asphaltLight: '#33343a',
-  concrete: '#55565c',
-  sidewalk: '#6e6f75',
+  concrete: '#8f97b5',
+  sidewalk: '#dcdcd4',
   laneYellow: '#e8c33c',
-  laneWhite: '#e8e8e0',
-  zebra: '#d8d8d0',
+  laneWhite: '#f2f2ea',
+  zebra: '#e8e8e0',
   neonRed: '#ff2e2e',
   neonPink: '#ff5fa2',
   sodium: '#ffb14d',
-  building: '#8a8f9a',
-  glass: '#2b3a55',
-  grass: '#4d8f4a',
+  building: '#f2a988',
+  glass: '#3d5a78',
+  grass: '#58a34f',
   parkDark: '#3e7a3a',
-  tree: '#2f7d32',
+  tree: '#43a047',
   wood: '#8a5a33',
-  roof: '#e2603f',
+  roof: '#c94f3d',
   wall: '#f7ead0',
   gold: '#ffd94d',
 };

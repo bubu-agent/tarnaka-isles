@@ -54,6 +54,11 @@ https://bubu-agent.github.io/tarnaka-isles/game/
 `screenshots/` to `/output` and writes `/output/dossier.json` with the
 vendored make.fun library (`vendor/makefun-game.ts`).
 
+## Credits
+
+- Sedan realistis: "Generic Sedan Car" by MMC Works (Sketchfab, CC BY 4.0).
+- Karakter + animasi jalan/lari/diam: "Remy" by Mixamo (Adobe), royalty-free for games.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

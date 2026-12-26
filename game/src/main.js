@@ -36,6 +36,31 @@ const PEDESTRIANS = [
   // Anak skena: kaus putih bertuliskan BLOK M + kaus hitam.
   { x: 900, y: 1750, shirt: 0xf5f5f5, pants: 0x2b2f38, shirtText: 'BLOK M' },
   { x: 2100, y: 1150, shirt: 0x1a1a1a, pants: 0x3a3f4a },
+  // v11 — crowd: 20 extra walkers so the streets read busy, not empty.
+  // v13 — they are the same Mixamo Remy model as Dika now (baked walk
+  // pose, no mixer — see render.js pedGroups), not the mc.glb courier.
+  // (the 2-jalan shot) and around the mall + terminal so the camera
+  // sees people at once.
+  { x: 2220, y: 1800, shirt: 0x2b7fd4, pants: 0x3a3f4a, crowd: true },
+  { x: 2280, y: 1900, shirt: 0xd14d8f, pants: 0x2b2f38, crowd: true },
+  { x: 2180, y: 1750, shirt: 0x5a8a3a, pants: 0x3a3f4a, crowd: true },
+  { x: 2320, y: 1750, shirt: 0xe8b13c, pants: 0x2b2f38, crowd: true },
+  { x: 2250, y: 1650, shirt: 0xf5f5f5, pants: 0x2b2f38, crowd: true },
+  { x: 2250, y: 2100, shirt: 0x8a5a33, pants: 0x3a3f4a, crowd: true },
+  { x: 2180, y: 2050, shirt: 0x3fae8a, pants: 0x2b2f38, crowd: true },
+  { x: 2320, y: 2150, shirt: 0x9a3a3a, pants: 0x3a3f4a, crowd: true },
+  { x: 1050, y: 1150, shirt: 0x3a6a9a, pants: 0x2b2f38, crowd: true },
+  { x: 1500, y: 1150, shirt: 0xd4a03c, pants: 0x3a3f4a, crowd: true },
+  { x: 1850, y: 1150, shirt: 0x6a4a8a, pants: 0x2b2f38, crowd: true },
+  { x: 1850, y: 1750, shirt: 0x4a8a6a, pants: 0x3a3f4a, crowd: true },
+  { x: 1050, y: 1750, shirt: 0xa03a5a, pants: 0x2b2f38, crowd: true },
+  { x: 650, y: 1150, shirt: 0x2a5a3a, pants: 0x3a3f4a, crowd: true },
+  { x: 650, y: 2350, shirt: 0xe88a2a, pants: 0x2b2f38, crowd: true },
+  { x: 1450, y: 2350, shirt: 0x4d8fd1, pants: 0x3a3f4a, crowd: true },
+  { x: 3050, y: 1150, shirt: 0x7a5fd0, pants: 0x2b2f38, crowd: true },
+  { x: 3850, y: 1750, shirt: 0xc0c0c8, pants: 0x3a3f4a, crowd: true },
+  { x: 4650, y: 2350, shirt: 0xe2603f, pants: 0x2b2f38, crowd: true },
+  { x: 3050, y: 2950, shirt: 0x3fae8a, pants: 0x3a3f4a, crowd: true },
 ];
 
 function newPedestrians() {
@@ -394,7 +419,7 @@ function frame(now) {
   if (state.toastT > 0) state.toastT -= dt;
   if (state.flashT > 0) state.flashT -= rawDt;
 
-  renderWorld(state, state.time);
+  renderWorld(state, state.time, dt);
   if (state.phase === 'playing') {
     drawHUD(hud, state);
     if (state.mapOpen) drawMapOverlay(hud, state);
